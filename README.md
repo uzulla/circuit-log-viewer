@@ -1,11 +1,11 @@
 # Logger Viewer(ログビューワー)
 
-ESP32 が SD カードに記録した CSV(ルート README の「SD log」参照)を、ローカルで開いて地図の上で再生します。
+ESP32 が SD カードに記録した CSV(列の定義は [LogBox](https://github.com/uzulla/LogBox) の README「SD log」参照)を、ローカルで開いて地図の上で再生します。
 Node.js だけで動き、依存パッケージはありません(Leaflet は `vendor/` に同梱)。
 PC のブラウザ向けです。スマホの画面幅には対応していません(地図・ラップ表・グラフが重なります)。
 
 ```sh
-cd log-viewer
+cd circuit-log-viewer
 mise run start            # または: node server.js [ログのディレクトリ] [PORT]
 ```
 
