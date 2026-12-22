@@ -1,6 +1,6 @@
 # Logger Viewer(ログビューワー)
 
-[LogBox](https://github.com/uzulla/LogBox)(M5Stack + GNSS モジュール)と [esp32-racebox](https://github.com/uzulla/esp32-racebox)(RaceBox の ESP32 ブリッジ)が SD カードに記録した CSV を、ローカルで開いて地図の上で再生します。列は下の「[読める CSV](#読める-csv)」参照。
+[LogBox](https://github.com/uzulla/LogBox)(M5Stack + GNSS モジュール)と [esp32-racebox](https://github.com/uzulla/esp32-racebox-bridge)(RaceBox の ESP32 ブリッジ)が SD カードに記録した CSV を、ローカルで開いて地図の上で再生します。列は下の「[読める CSV](#読める-csv)」参照。
 Node.js だけで動き、依存パッケージはありません(Leaflet は `vendor/` に同梱)。
 PC のブラウザ向けです。スマホの画面幅には対応していません(地図・ラップ表・グラフが重なります)。
 
