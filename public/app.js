@@ -29,7 +29,8 @@ let marker = null;
 // ---- データ ----
 let D = null; // {n, t, speed, ..., posIdx, duration}
 const COLS = ['t_ms', 'utc', 'fix', 'sats', 'lat', 'lon', 'alt_m', 'speed_kmh', 'heading_deg', 'hacc_m', 'acc_x', 'acc_y', 'acc_z', 'gyro_x', 'gyro_y', 'gyro_z', 'batt', 'charging', 'head_acc_deg'];
-// head_acc_deg(進行方向の精度)は logbo のログだけにある。無い列は NaN になる
+// 列はヘッダー行の名前で読む(README「読める CSV」)。無い列は NaN になる。head_acc_deg(進行方向の精度)は
+// LogBox のログにあり、esp32-racebox のログ(charging までの 18 列)には無い
 
 function parseCsv(text) {
   const lines = text.split(/\r?\n/);
