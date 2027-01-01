@@ -622,25 +622,19 @@ function updateView() {
   $('seek').min = V.t0; $('seek').max = V.t1;
 }
 
-// ---- ラップの比較表示(加速 / 減速で色分け) ----
+// ---- ラップの比較表示(現在 = 赤、比較 = 青。減速は点線) ----
 // 前後加速度(G)は GPS 速度の変化から出す(IMU の取り付け向きに依らない)。±0.15 秒の差分
-const ACC_MAX = 0.4, ACC_BINS = 15;
 function accelAt(i) {
   const lo = Math.max(0, upperBound(D.t, D.t[i] - 0.2) - 1), hi = Math.min(D.n - 1, upperBound(D.t, D.t[i] + 0.2));
   const dt = D.t[hi] - D.t[lo];
   if (dt < 0.1 || !isFinite(D.speed_kmh[hi]) || !isFinite(D.speed_kmh[lo])) return 0;
   return (D.speed_kmh[hi] - D.speed_kmh[lo]) / 3.6 / dt / 9.80665;
 }
-const NEUTRAL = [255, 255, 255], DECEL = [30, 110, 255], ACCEL = [255, 30, 50]; // 減速 = 青、加減速なし = 白、加速 = 赤(間はグラデーション)
-// 比較ラップ(選択)は現在のラップと重なっても区別できるよう、黄(減速)〜黄緑〜緑(加速)にする
-const NEUTRAL_R = [190, 235, 70], DECEL_R = [255, 214, 0], ACCEL_R = [0, 200, 90];
-function accColor(a, ref) {
-  const n = ref ? NEUTRAL_R : NEUTRAL, dc = ref ? DECEL_R : DECEL, ac = ref ? ACCEL_R : ACCEL;
-  const f = Math.max(-1, Math.min(1, a / ACC_MAX)), to = f < 0 ? dc : ac, k = Math.abs(f);
-  return `rgb(${n.map((c, j) => Math.round(c + (to[j] - c) * k)).join(',')})`;
-}
-const accBin = (a) => Math.max(0, Math.min(ACC_BINS - 1, Math.floor((Math.max(-ACC_MAX, Math.min(ACC_MAX, a)) + ACC_MAX) / (2 * ACC_MAX) * ACC_BINS)));
-const binAcc = (b) => ((b + 0.5) / ACC_BINS) * 2 * ACC_MAX - ACC_MAX;
+// 現在のラップは赤、比較ラップ(選択)は青の一色。加減速は線の種類で表す: 加速と加減速なし = 実線、減速 = 点線(強いほど細かく途切れる 3 段階)
+const LAP_COLOR = 'rgb(230,30,40)', LAP_COLOR_R = 'rgb(70,170,255)';
+const DECEL_LV = [0.03, 0.2, 0.45]; // 減速の段階の境目(G)。弱 = 0.03〜0.2、中 = 0.2〜0.45、強 = 0.45〜
+const DECEL_DASH = [null, [4, 1.2], [1.6, 1.6], [0.6, 1.6]]; // 段階ごとの [線, 隙間](線の太さの倍数)。弱 = 長い破線、中 = 破線、強 = 点
+const decelLevel = (a) => { let lv = 0; while (lv < DECEL_LV.length && -a >= DECEL_LV[lv]) lv++; return lv; }; // 0 = 実線
 
 // ---- 比較ラップとの差(デルタ) ----
 // 各ラップを走行距離の割合(0〜1)でそろえ、同じ地点に着いた時刻の差を出す。+ = 比較ラップより遅い
@@ -695,9 +689,9 @@ const lapRenderer = L.canvas({ padding: 0.5 }); // 描き直すたびにキャ�
 function paintLap(l, opts) {
   const i0 = upperBound(D.t, l.start), i1 = upperBound(D.t, l.end);
   const renderer = lapRenderer;
-  if (opts.casing) { // 縁取り(黒)。途切れの区間は結ばない
+  if (opts.casing) { // 縁取り。途切れの区間は結ばない
     let seg = [], last = -1;
-    const emit = () => { if (seg.length > 1) L.polyline(seg, { color: '#000', weight: opts.casing, opacity: 0.6, renderer, interactive: false }).addTo(lapLayer); seg = []; };
+    const emit = () => { if (seg.length > 1) L.polyline(seg, { color: opts.casingColor || '#000', weight: opts.casing, opacity: opts.casingOpacity || 0.6, renderer, interactive: false }).addTo(lapLayer); seg = []; };
     for (let i = i0; i < i1; i++) {
       if (!D.valid[i]) continue;
       if (last >= 0 && D.t[i] - D.t[last] > GAP_MIN) emit();
@@ -707,7 +701,11 @@ function paintLap(l, opts) {
   }
   let run = null, prev = -1;
   const flush = () => {
-    if (run && run.pts.length > 1) L.polyline(run.pts, { color: accColor(binAcc(run.bin), opts.ref), weight: opts.weight, opacity: opts.opacity, renderer, interactive: false }).addTo(lapLayer);
+    if (run && run.pts.length > 1) {
+      const dash = DECEL_DASH[run.bin];
+      L.polyline(run.pts, { color: opts.ref ? LAP_COLOR_R : LAP_COLOR, weight: opts.weight, opacity: opts.opacity, renderer, interactive: false,
+        ...(dash ? { dashArray: `${opts.weight * dash[0]} ${opts.weight * dash[1]}`, lineCap: 'butt' } : {}) }).addTo(lapLayer);
+    }
     run = null;
   };
   const step = 1 / trackHz; // 画面上部の「軌跡の細かさ」に従う
@@ -715,7 +713,7 @@ function paintLap(l, opts) {
   for (let i = i0; i < i1; i++) {
     if (!D.valid[i] || D.t[i] - lastT < step - 1e-6) continue;
     lastT = D.t[i];
-    const bin = accBin(accelAt(i));
+    const bin = decelLevel(accelAt(i)); // 減速の段階(0 = 実線)。同じ段階が続く間は 1 本の線にまとめる
     const pt = [D.lat[i], D.lon[i]];
     if (prev >= 0 && D.t[i] - D.t[prev] > GAP_MIN) { flush(); }
     if (run && run.bin === bin) run.pts.push(pt);
@@ -729,7 +727,7 @@ function drawLaps() {
   if (!D || !D.lap || !circuitOn) return;
   const laps = D.lap.laps;
   const sel = laps[D.lap.sel];
-  if (sel) paintLap(sel, { weight: 5, opacity: 0.9, casing: 8, ref: true }); // 選択ラップ: やや太く、黒い縁取りで地図から浮かせる
+  if (sel) paintLap(sel, { weight: 2.5, opacity: 1, ref: true }); // 選択ラップ: 現在のラップと同じ細さ、縁取りなし(先に描くので現在のラップの下になる)
   const cur = laps[curLap];
   if (cur) paintLap(cur, { weight: 2.5, opacity: 1 });  // 現在のラップ: 細く不透明で上に重ねる
 }
