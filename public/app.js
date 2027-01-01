@@ -24,7 +24,7 @@ function setMapDim(v) {
 }
 let trackLayer = L.layerGroup().addTo(map);
 let lapLayer = L.layerGroup().addTo(map); // サーキットモード: 現在 / 選択ラップ
-let marker = null;
+let marker = null, refMarker = null; // 現在位置のコマ / 比較ラップのコマ(同じ経過時間の位置)
 
 // ---- データ ----
 let D = null; // {n, t, speed, ..., posIdx, duration}
@@ -1048,39 +1048,100 @@ function drawGate() {
 
 function drawTrack() {
   trackLayer.clearLayers(); lapLayer.clearLayers();
-  if (marker) { map.removeLayer(marker); marker = null; }
+  removeCars();
   if (!D.nvalid) { $('notice').textContent = '位置(3D FIX)が取れていないログです。地図は表示できません'; return; }
   drawPath();
-  // 車体(オレンジの箱 + 前へ伸ばした黄色の線、推定できたときだけ)と進行方向(緑の線)。
-  // 線を長く伸ばして、2 本の開き(= スリップアングル)が見えるようにする。方位が無いログは、向きを持たない丸で出す
-  // 箱と線の長さは地図の縮尺に合わせて sizeCar() で決める(実車の大きさ)
-  const car = D.hdg ? '<svg class="arrow car" viewBox="-60 -60 120 120"><path class="car-line" stroke="#ffd400" stroke-width="1" stroke-linecap="round"/>' +
-    '<path class="car-box" fill="rgba(255,150,40,.9)" stroke="#fff" stroke-width="1" stroke-linejoin="round"/></svg>' : '';
-  const course = D.hasHd ? '<path class="course-line" stroke="#32e678" stroke-width="1" stroke-linecap="round"/><circle r="2" fill="#32e678"/>'
-    : '<circle r="7" fill="#00cdff" stroke="#fff" stroke-width="2"/>';
-  const icon = L.divIcon({
-    className: '', iconSize: [120, 120], iconAnchor: [60, 60],
-    html: `<div class="arrows">${car}<svg class="arrow course" viewBox="-60 -60 120 120">${course}</svg></div>`,
-  });
-  marker = L.marker([D.lat[D.firstValid], D.lon[D.firstValid]], { icon, interactive: false, keyboard: false, zIndexOffset: 1000 }).addTo(map);
+  marker = makeCar(false);
+  refMarker = makeCar(true);
+  refMarker.getElement().style.display = 'none'; // 比較ラップを選んで、現在のラップと並べられるときだけ出す
   sizeCar();
   fitTrack();
 }
 
+// コマ: 車体(半透明の箱 + 前へ伸ばした線 = 車体の向き)と位置の点。進行方向は軌跡の線で分かるので線では出さない。
+// 車体の向きが推定できていないところは、箱を進行方向に向けて、線は出さない(線があれば車体の向き、と読める)。
+// 現在のラップは薄い赤、比較ラップは薄い青(軌跡の線の色と同じ系統)。方位が無いログは、向きを持たない丸で出す
+const CAR_RGB = ['255,130,130', '130,195,255']; // [現在, 比較]
+const CAR_BAR_G = 1; // 札の前後 G / 左右 G の棒の端(±G)
+function makeCar(ref) {
+  const c = CAR_RGB[ref ? 1 : 0];
+  const hasCar = D.hdg || D.hasHd;
+  const car = hasCar ? `<svg class="arrow car" viewBox="-60 -60 120 120"><path class="car-line" stroke="rgba(${c},.9)" stroke-width="1.5" stroke-linecap="round"/>` +
+    `<path class="car-box" fill="rgba(${c},.5)" stroke="rgba(${c},.9)" stroke-width="1" stroke-linejoin="round"/></svg>` : '';
+  const dot = hasCar ? `<circle r="2" fill="rgb(${c})"/>` : `<circle r="6" fill="rgba(${c},.7)" stroke="#fff" stroke-width="1.5"/>`;
+  const icon = L.divIcon({
+    className: '', iconSize: [120, 120], iconAnchor: [60, 60],
+    // 速度と G(合成)の札: 現在のラップはコマの右上、比較ラップは左下(2 台が並んでも重ならない)。
+    // 前後 G は ±1G の棒でも出す(中央が 0、左へ赤 = 減速、右へ緑 = 加速)。ブレーキをかけ始める場所を見るため。
+    // その下に左右 G の棒(水色。右へ = 右コーナー、左へ = 左コーナー)
+    html: `<div class="arrows">${car}<svg class="arrow" viewBox="-60 -60 120 120">${dot}</svg><div class="carinfo ${ref ? 'ref' : 'cur'}" style="border-color:rgba(${c},.8)"><span class="ctext"></span><div class="cbar fb"><i></i></div><div class="cbar lr"><i></i></div></div></div>`,
+  });
+  return L.marker([D.lat[D.firstValid], D.lon[D.firstValid]], { icon, interactive: false, keyboard: false, zIndexOffset: ref ? 900 : 1000 }).addTo(map);
+}
+function removeCars() {
+  if (marker) { map.removeLayer(marker); marker = null; }
+  if (refMarker) { map.removeLayer(refMarker); refMarker = null; }
+}
+// 札の棒: 中央が 0、値が + なら右へ、− なら左へ伸ばす
+function setCarBar(bar, v, pos, neg) {
+  const ok = Number.isFinite(v), fill = bar.firstChild;
+  bar.style.display = ok ? '' : 'none';
+  if (!ok) return;
+  const w = Math.min(1, Math.abs(v) / CAR_BAR_G) * 50;
+  fill.style.width = w + '%';
+  fill.style.left = (v >= 0 ? 50 : 50 - w) + '%';
+  fill.style.background = v >= 0 ? pos : neg;
+}
+// コマを位置 pi に置き、車体を行 i の向きに回す
+function placeCar(m, pi, i) {
+  const ll = [D.lat[pi], D.lon[pi]];
+  m.setLatLng(ll);
+  const el = m.getElement(), car = el?.querySelector('.car'), info = el?.querySelector('.carinfo');
+  if (info) {
+    const v = D.fix[i] === 3 && Number.isFinite(D.speed_kmh[i]) ? `${Math.round(D.speed_kmh[i])} km/h` : '-- km/h';
+    info.querySelector('.ctext').textContent = D.hasG && Number.isFinite(D.dynG[i]) ? `${v}  ${D.dynG[i].toFixed(2)} G` : v; // 数字は合成 G(右パネルの G と同じ)
+    setCarBar(info.querySelector('.cbar.fb'), D.fb[i], '#32e678', '#ff4646'); // 前後 G(+ = 加速)
+    setCarBar(info.querySelector('.cbar.lr'), D.lr[i], '#00cdff', '#00cdff'); // 左右 G(+ = 右向きの加速度 = 右コーナー)
+  }
+  if (car) {
+    const body = D.hdg ? D.hdg.body[i] : NaN;
+    const b = isFinite(body) ? body : D.hasHd ? D.hd[i] : NaN; // 車体の向きが無ければ進行方向
+    car.style.display = isFinite(b) ? '' : 'none';
+    if (isFinite(b)) car.style.transform = `rotate(${b}deg)`;
+    car.querySelector('.car-line').style.display = isFinite(body) ? '' : 'none';
+  }
+  return ll;
+}
+// 比較ラップのコマを置く行(無いときは -1)。直前に通った計測ライン / セクターの区切りをゼロ点にして、
+// そこからの経過時間と同じだけ、比較ラップが同じラインから進んだ位置。区切りを通るたびに並び直すので、セクターごとの差が見える
+function refIndexAt(t) {
+  if (!circuitOn || !D.lap) return -1;
+  const laps = D.lap.laps, sel = laps[D.lap.sel], cur = laps[curLap];
+  if (!sel || !cur || sel === cur) return -1;
+  let t0 = cur.start, r0 = sel.start;
+  for (const m of D.sectors ? D.sectors.marks : []) { // 両方のラップが通った区切りのうち、現在のラップで最後に通ったもの
+    const a = m.at[curLap], b = m.at[D.lap.sel];
+    if (isFinite(a) && isFinite(b) && a <= t && a >= t0) { t0 = a; r0 = b; }
+  }
+  const tr = r0 + (t - t0);
+  return tr < sel.end ? Math.max(0, upperBound(D.t, tr) - 1) : -1; // 比較ラップが先にゴールしたら消す
+}
+
 // 車体の箱を、地図の縮尺で実車くらいの大きさ(長さ 4.5 m、幅 1.8 m)にする。小さくなりすぎるときは見える大きさで止める。
-// 黄色の線(車体の向き)と緑の線(進行方向)は、箱の先から一定の長さだけ伸ばす
+// 車体の向きの線は、箱の先から一定の長さだけ伸ばす
 const CAR_LEN = 4.5, CAR_WIDTH = 1.8, CAR_MIN_PX = 8, LINE_PX = 46;
 function sizeCar() {
-  const el = marker && marker.getElement();
-  if (!el) return;
-  const lat = marker.getLatLng().lat;
-  const mPerPx = 40075016.686 * Math.cos(lat * Math.PI / 180) / 2 ** (map.getZoom() + 8);
-  const k = Math.max(1, CAR_MIN_PX / (CAR_LEN / mPerPx)); // 小さすぎるときの拡大率(縦横比は保つ)
-  const l = CAR_LEN / mPerPx * k / 2, w = CAR_WIDTH / mPerPx * k / 2, nose = Math.min(w, l * 0.3);
-  const f = (v) => v.toFixed(1);
-  el.querySelector('.car-box')?.setAttribute('d', `M0 ${f(-l)} L${f(w)} ${f(-l + nose)} L${f(w)} ${f(l)} L${f(-w)} ${f(l)} L${f(-w)} ${f(-l + nose)} Z`);
-  el.querySelector('.car-line')?.setAttribute('d', `M0 ${f(-l)} L0 ${f(-l - LINE_PX)}`);
-  el.querySelector('.course-line')?.setAttribute('d', `M0 0 L0 ${f(-l - LINE_PX)}`);
+  for (const m of [marker, refMarker]) {
+    const el = m && m.getElement();
+    if (!el) continue;
+    const lat = m.getLatLng().lat;
+    const mPerPx = 40075016.686 * Math.cos(lat * Math.PI / 180) / 2 ** (map.getZoom() + 8);
+    const k = Math.max(1, CAR_MIN_PX / (CAR_LEN / mPerPx)); // 小さすぎるときの拡大率(縦横比は保つ)
+    const l = CAR_LEN / mPerPx * k / 2, w = CAR_WIDTH / mPerPx * k / 2, nose = Math.min(w, l * 0.3);
+    const f = (v) => v.toFixed(1);
+    el.querySelector('.car-box')?.setAttribute('d', `M0 ${f(-l)} L${f(w)} ${f(-l + nose)} L${f(w)} ${f(l)} L${f(-w)} ${f(l)} L${f(-w)} ${f(-l + nose)} Z`);
+    el.querySelector('.car-line')?.setAttribute('d', `M0 ${f(-l)} L0 ${f(-l - LINE_PX)}`);
+  }
 }
 map.on('zoom', sizeCar);
 
@@ -1089,7 +1150,7 @@ function clearView() {
   $('lapshead').textContent = '';
   updateLapButtons();
   trackLayer.clearLayers(); lapLayer.clearLayers();
-  if (marker) { map.removeLayer(marker); marker = null; }
+  removeCars();
   for (const id of ['delta', 'g', 'acc', 'hdg', 'alt', 'gps', 'hacc', 'yaw', 'batt', 'clock', 'body', 'slip', 'crate']) $(id).textContent = '--';
   $('speed').firstChild.nodeValue = '--';
   $('gbar').style.width = '0';
@@ -1124,8 +1185,6 @@ function jst(utc) {
 
 function upperBound(arr, x) { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] <= x) lo = m + 1; else hi = m; } return lo; }
 
-let arrowRot = 0; // 矢印の累積角度(北をまたいでも逆回りに一周しないよう、差を ±180° に畳んで足す)
-let bodyRot = 0;  // 車体の向き(同上)
 function show(T) {
   if (!D) return;
   syncCurLap(T);
@@ -1166,19 +1225,13 @@ function show(T) {
   $('pos').textContent = `${fmtT(T - V.t0)} / ${fmtT(V.t1 - V.t0)}`;
   $('seek').value = T;
   if (marker && pi >= 0) {
-    const ll = [D.lat[pi], D.lon[pi]];
-    marker.setLatLng(ll);
-    const el = marker.getElement();
-    arrowRot += ((heading - arrowRot) % 360 + 540) % 360 - 180;
-    const course = el?.querySelector('.course');
-    if (course) course.style.transform = `rotate(${arrowRot}deg)`;
-    const car = el?.querySelector('.car');
-    if (car) {
-      const b = D.hdg ? D.hdg.body[i] : NaN;
-      car.style.display = isFinite(b) ? '' : 'none';
-      if (isFinite(b)) { bodyRot += ((b - bodyRot) % 360 + 540) % 360 - 180; car.style.transform = `rotate(${bodyRot}deg)`; }
-    }
+    const ll = placeCar(marker, pi, i);
     if ($('follow').checked && !map.getBounds().pad(-0.3).contains(ll)) map.panTo(ll, { animate: false });
+  }
+  if (refMarker) {
+    const ri = refIndexAt(T), rpi = ri >= 0 ? D.posIdx[ri] : -1;
+    refMarker.getElement().style.display = rpi >= 0 ? '' : 'none';
+    if (rpi >= 0) placeCar(refMarker, rpi, ri);
   }
   drawCursor(T);
 }
@@ -1540,8 +1593,6 @@ function load(text, name) {
   updateLapButtons();
   updateView();
   CZ = null;
-  arrowRot = D.hd[0];
-  bodyRot = arrowRot;
   T = circuitOn && D.lap ? V.c0 : V.t0; // サーキットモードは現在のラップしか描かないので、最初のラップの頭から始める
   curLap = circuitOn && D.lap ? lapIndexAt(T) : -1;
   drawTrack();
