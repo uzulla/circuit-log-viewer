@@ -606,13 +606,14 @@ function viewRange(d) {
   return { t0: 0, t1: d.duration, c0: 0, c1: d.duration };
 }
 let V = { t0: 0, t1: 0, c0: 0, c1: 0 };
-// 凡例: サーキットモードで周回があるときは、加速 / 減速の凡例にする
-// 凡例の最高速度。サーキットモードで周回があるときは凡例が「減速 / 加速」になり、この欄は無い
+// 凡例: サーキットモードで周回があるときは、ラップの線の見方(色 = どのラップか、線の種類 = 減速かどうか)にする。それ以外は速度の色
+// 凡例の最高速度。サーキットモードで周回があるときは、この欄は無い
 function setVmax(text) { const e = $('vmax'); if (e) e.textContent = text; }
 function updateLegend() {
   const lap = circuitOn && D && D.lap;
+  const key = (css, label) => `<span class="lkey"><b style="border-top:${css}"></b>${label}</span>`;
   $('legend').innerHTML = lap
-    ? '<span>減速</span><i style="background:linear-gradient(90deg,rgb(30,110,255),rgb(255,255,255),rgb(255,30,50))"></i><span>加速</span>'
+    ? key(`3px solid ${LAP_COLOR}`, '現在') + key(`3px solid ${LAP_COLOR_R}`, '比較') + key('3px dashed currentColor', '減速(強いほど細かい)')
     : '<span>0</span><i></i><span id="vmax">-- km/h</span>';
   if (!lap && D) $('vmax').textContent = `${Math.round(D.vmax)} km/h`;
 }
@@ -1113,7 +1114,9 @@ function placeCar(m, pi, i) {
   return ll;
 }
 // 比較ラップのコマを置く行(無いときは -1)。直前に通った計測ライン / セクターの区切りをゼロ点にして、
-// そこからの経過時間と同じだけ、比較ラップが同じラインから進んだ位置。区切りを通るたびに並び直すので、セクターごとの差が見える
+// そこからの経過時間と同じだけ、比較ラップが同じラインから進んだ位置。区切りを通るたびに並び直すので、セクターごとの差が見える。
+// 出さないのは、比較ラップ = 現在のラップのときと、並べた位置が比較ラップのゴールを過ぎたとき。後者は時刻ごとに決めるので、
+// いったん消えても、次の区切りで並び直した位置がゴールの手前なら、また出る(そのセクターの比較はできるので、消したままにしない)
 function refIndexAt(t) {
   if (!circuitOn || !D.lap) return -1;
   const laps = D.lap.laps, sel = laps[D.lap.sel], cur = laps[curLap];
@@ -1124,7 +1127,7 @@ function refIndexAt(t) {
     if (isFinite(a) && isFinite(b) && a <= t && a >= t0) { t0 = a; r0 = b; }
   }
   const tr = r0 + (t - t0);
-  return tr < sel.end ? Math.max(0, upperBound(D.t, tr) - 1) : -1; // 比較ラップが先にゴールしたら消す
+  return tr < sel.end ? Math.max(0, upperBound(D.t, tr) - 1) : -1;
 }
 
 // 車体の箱を、地図の縮尺で実車くらいの大きさ(長さ 4.5 m、幅 1.8 m)にする。小さくなりすぎるときは見える大きさで止める。
