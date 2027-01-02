@@ -831,7 +831,7 @@ function renderLaps(side, d) {
 function updateLapInfo() {
   renderLaps('A', D);
   renderLaps('B', BD());
-  $('nameA').textContent = D ? (D.demo ? 'デモ' : D.name) : '';
+  $('nameA').textContent = D ? (D.demo ? 'デモ(合成データ)' : D.name) : '';
   $('nameB').textContent = DB ? DB.name : D ? 'A と同じ CSV' : '';
   $('closeB').hidden = !DB;
   updateLapRows();
@@ -1217,7 +1217,6 @@ function clearView() {
   updateLapInfo();
   $('seek').min = 0; $('seek').max = 0; $('seek').value = 0;
   setVmax('-- km/h');
-  $('meta').textContent = 'CSV を下のラップ欄の「CSV を開く」で選ぶか、ラップ欄の A / B の枠にドロップしてください';
   layoutChart();
   drawCursor(0);
   drawBall(0);
@@ -1685,11 +1684,10 @@ document.addEventListener('keydown', (e) => {
 map.on('dragstart', () => { $('follow').checked = false; });
 
 // ---- 読み込み ----
-const DEMO_NOTE = 'デモ(合成データ)を表示中。CSV を下のラップ欄の「CSV を開く」で選ぶか、ラップ欄の A / B の枠にドロップしてください(ブラウザーの中だけで読み、どこにも送りません) /';
-// 上のバーの説明と注意書きを、A のログの内容にする
+// 上のバーの注意書きを、A のログの内容にする(ログの名前とラップの要約は、ラップ欄に出す)
 function describe() {
   const skipped = D.n - D.nvalid, note = [];
-  $('meta').textContent = `${D.demo ? DEMO_NOTE : D.name}  ${D.circuit ? D.circuit.name + ' / ' : ''}${D.n} 行 / ${fmtT(D.duration)} / 最高 ${Math.round(D.vmax)} km/h / ${fmtKm(D.distance)}` + (skipped ? ` / 位置なし ${skipped} 行` : '');
+  if (skipped) note.push(`位置なし ${skipped} 行`);
   if (!D.hasG) note.push('静止区間が無いため、G は表示しません');
   else if (!D.hasAxes) note.push('直進での加減速が足りないため、前後 / 左右には分けません(合成 G のみ)');
   if (!D.hdg) note.push(`車体の向き・スリップアングルは出せません: ${D.hdgWhy}`);
@@ -1914,7 +1912,6 @@ function refreshDistance() {
   if (DB) computeDistance(DB, gapInertial);
   if (D.lap) D.lap.delta = null; // B のラップとの差は走行距離でそろえているので、作り直す
   updateGapInfo();
-  $('meta').textContent = $('meta').textContent.replace(/最高 \d+ km\/h \/ [\d.,]+ (m|km)/, `最高 ${Math.round(D.vmax)} km/h / ${fmtKm(D.distance)}`);
   setVmax(`${Math.round(D.vmax)} km/h`);
 }
 function updateStillInfo() {
