@@ -10,3 +10,11 @@ run = 'node server.js "${LOG_DIR:-logs}" "${PORT:-3000}"'
 [tasks.test]
 description = "車体の向き・スリップアングル推定(public/heading.js)のテスト"
 run = "node test-heading.js"
+
+[tasks.preview]
+description = "Cloudflare と同じ配り方(public/ だけ、logs/ なし)で手元確認(http://localhost:8787/)"
+run = "npx --yes wrangler@4 dev"
+
+[tasks.deploy]
+description = "Cloudflare Workers に public/ を配る(初回は npx wrangler login が要る)"
+run = "npx --yes wrangler@4 deploy"

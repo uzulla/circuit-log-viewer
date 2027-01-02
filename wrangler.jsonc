@@ -1,0 +1,12 @@
+// Cloudflare Workers(静的アセットのみ)。`mise run deploy` で public/ を配る。
+// logs/ は配らない(実走ログは位置情報を含む)。配るのは assets.directory の中だけ。
+// クラウドにログを保存する段階になったら、ここに "main"(Worker のスクリプト)と R2 / D1 のバインディングを足し、
+// /api/* を Worker で受ける(assets に無いパスは Worker に回る)。
+{
+  "name": "logger-viewer",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./public",
+    "not_found_handling": "none"
+  }
+}

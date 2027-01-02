@@ -1,0 +1,6 @@
+# Cloudflare で配るときの応答ヘッダー(ローカルの server.js は使わない)
+# 通信先を自分のオリジンと地図タイルの提供元に限る: 開いた CSV を外へ送る経路をブラウザー側でも塞ぐ
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org https://cyberjapandata.gsi.go.jp https://server.arcgisonline.com; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer

@@ -1,8 +1,14 @@
 # Logger Viewer(ログビューワー)
 
 [LogBox](https://github.com/uzulla/LogBox)(M5Stack + GNSS モジュール)と [esp32-racebox](https://github.com/uzulla/esp32-racebox-bridge)(RaceBox の ESP32 ブリッジ)が SD カードに記録した CSV を、ローカルで開いて地図の上で再生します。列は下の「[読める CSV](#読める-csv)」参照。
-Node.js だけで動き、依存パッケージはありません(Leaflet は `vendor/` に同梱)。
+ブラウザーだけで動く静的なページです(Leaflet は `public/vendor/` に同梱、依存パッケージなし)。開いた CSV はブラウザーの中だけで読み、どこにも送りません。
 PC のブラウザ向けです。スマホの画面幅には対応していません(地図・ラップ表・グラフが重なります)。
+
+使い方は 2 通りです。
+
+**Cloudflare に置いたものを開く**: CSV を画面にドロップするか、「ファイルを選択」で選びます。プルダウンからは合成データのデモを開けます。
+
+**ローカルで起動する**(Node.js だけ。`logs/` に置いた CSV をプルダウンから選べる):
 
 ```sh
 cd circuit-log-viewer
@@ -11,6 +17,19 @@ mise run start            # または: node server.js [ログのディレクト�
 
 http://localhost:3000/ を開きます。CSV は `logs/` に置いてプルダウンから選ぶか、ブラウザにドロップ / 「ファイルを選択」で開けます。
 `LOG_DIR=... PORT=... mise run start` でディレクトリとポートを変えられます。
+
+## Cloudflare に置く
+
+Cloudflare Workers の静的アセットとして `public/` だけを配ります(`wrangler.jsonc`)。`logs/` は配りません。
+
+```sh
+npx wrangler login        # 初回だけ
+mise run preview          # 同じ配り方で手元確認(http://localhost:8787/。logs/ は見えない)
+mise run deploy           # npx wrangler deploy
+```
+
+- `public/_headers` で Content-Security-Policy を付けています。通信先は自分のオリジンと地図タイルの提供元だけなので、開いた CSV を外へ送る経路はブラウザー側でも塞がれます。地図を足すときは `img-src` にも足してください。
+- プルダウンの一覧は `public/app.js` の `listLogs()` が作ります。`/api/files` が無い(静的ホスティング)ときはデモだけになります。
 
 ## 画面
 
@@ -62,7 +81,7 @@ LogBox はこのほか `mag_x..z,press_hpa,temp_c,mag_cal,speed_acc_kmh,batt_v` 
 
 ## ログの扱い
 
-- 位置情報を含むため、`logs/` の CSV はコミットしません(`.gitignore`)。`logs/demo.csv` だけは合成データなので入っています。`node make-demo.js` で作り直せます。
+- 位置情報を含むため、`logs/` の CSV はコミットしません(`.gitignore`)。Cloudflare にも配りません。合成データのデモは `public/demo.csv` にあり、`node make-demo.js` で作り直せます。
 - 3D FIX が取れていない行(`fix` が 3 以外、`hacc_m` が 100 m 以上)は軌跡に使いません。再生中は直前の有効な位置に留まります。起動直後のダミー行(`fix=87` など)は捨てます。1 行だけ離れた位置(前後の行はつながっているのに、その行だけ速度から見た移動距離の 2 倍 + 30 m を超えて離れている)も使いません。`t_ms` が戻るログ(複数のファイルをつなげたものなど)は読み込みません。
 - **走行距離**: 速度(ドップラー)を時間で積分しています。位置の差を足すと、停止中の GPS のゆらぎが距離として積もるためです。1 km/h 未満は停止とみなします。
 - **GPS ドリフトを加速度・ジャイロで抑制**: GPS の位置は、完全に止まっていても数十 m ふらつき、速度も時々跳ねます。そこで加速度とジャイロ(静止時の値からの差が 0.04G / 3°/s 未満)が 2 秒以上静かな区間を見つけ、その間の GPS 速度の中央値が 2 km/h 未満(90 パーセンタイル 3 km/h 未満)なら「動いていない」と判定して、位置を区間の中央値に固定し、速度を 0 にします。加速度が無ければ速度は変わらないので、IMU が静かな区間の GPS の速度の跳ねは無視できます。画面上部のチェックで切り替えられます(既定でオン)。一定速度の巡航も IMU は静かなため、GPS 速度の条件も付けています。静止区間(G の基準)が 1 つも無いログでは判定できません。

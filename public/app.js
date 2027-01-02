@@ -1611,10 +1611,30 @@ function loadFailed(err) {
   $('notice').textContent = '読み込めませんでした' + (err ? `(${err.message})` : '');
   $('files').value = D ? D.name : '';
 }
+// ---- ログの取得元 ----
+// プルダウンに出すログは {name, size, url} の一覧(catalog)。name は表示と、計測ライン・セクターの保存のキーに使う。
+// 中身は url から CSV のテキストで取る。取得元を増やすとき(クラウドに保存したログなど)は listLogs に足す。
+//  - /api/files: ローカルの server.js が logs/ の一覧を返す。静的ホスティング(Cloudflare)には無いので、その場合は空
+//  - /demo.csv: 合成データ。どこで開いても選べる
+// ドロップ / 「ファイルを選択」で開いた CSV は、ここを通らずブラウザーの中だけで読む(loadFile)
+const catalog = new Map(); // name → {name, size, url}
+async function listLogs() {
+  const items = [];
+  try {
+    const r = await fetch('/api/files');
+    if (r.ok && /json/.test(r.headers.get('content-type') || '')) {
+      for (const f of await r.json()) items.push({ name: f.name, size: f.size, url: '/api/file?name=' + encodeURIComponent(f.name) });
+    }
+  } catch (e) { /* 一覧が無い(静的ホスティング)。ドロップとデモだけで使う */ }
+  return items;
+}
+const DEMO = { name: 'demo.csv', label: 'デモ(合成データ)', url: '/demo.csv' };
 async function loadServer(name) {
   const seq = ++loadSeq;
+  const item = catalog.get(name);
+  if (!item) { loadFailed(); return; }
   try {
-    const r = await fetch('/api/file?name=' + encodeURIComponent(name));
+    const r = await fetch(item.url);
     if (seq !== loadSeq) return;
     if (!r.ok) { loadFailed(); return; }
     const text = await r.text();
@@ -1681,11 +1701,16 @@ addEventListener('drop', async (e) => {
 
 (async function init() {
   const seq = loadSeq; // 一覧を待つ間にユーザーが別のファイルを選んだら、自動選択はしない
-  const files = await (await fetch('/api/files')).json();
-  const sel = $('files');
-  sel.replaceChildren(new Option('logs/ から選ぶ…', ''), ...files.map((f) => new Option(`${f.name} (${(f.size / 1024).toFixed(0)} KB)`, f.name)));
   layoutChart();
-  // 実走ログ(最も大きい CSV)があれば最初に開く。無ければ先頭
+  const files = await listLogs();
+  for (const f of files) catalog.set(f.name, f);
+  if (!catalog.has(DEMO.name)) catalog.set(DEMO.name, DEMO);
+  const sel = $('files');
+  const keep = sel.value;
+  sel.replaceChildren(new Option(files.length ? 'ログを選ぶ…' : 'サンプルを開く…', ''),
+    ...[...catalog.values()].map((f) => new Option(f.label || `${f.name} (${(f.size / 1024).toFixed(0)} KB)`, f.name)));
+  sel.value = keep;
+  // 実走ログ(最も大きい CSV)があれば最初に開く。無ければ何も開かず、ドロップを待つ(デモはプルダウンから)
   const pick = files.slice().sort((a, b) => b.size - a.size)[0];
   if (pick && seq === loadSeq) { sel.value = pick.name; loadServer(pick.name); }
 })();
