@@ -47,8 +47,7 @@ mise run deploy           # npx wrangler deploy
 
 | 地図 | 備考 |
 |---|---|
-| OpenStreetMap(既定) | 個人利用の軽い使い方は可。大量アクセスは [Tile Usage Policy](https://operations.osmfoundation.org/policies/tiles/) 参照 |
-| 地理院 標準地図 / 空中写真 | 国土地理院タイル。日本国内向け。[利用規約](https://maps.gsi.go.jp/development/ichiran.html) |
+| 地理院 標準地図(既定) / 空中写真 | 国土地理院タイル。日本国内向け。[利用規約](https://maps.gsi.go.jp/development/ichiran.html) |
 | Esri 衛星写真 | Esri World Imagery。帰属表示は地図の右下に出ます |
 
 地図タイルの取得にはインターネット接続が必要です(ログの読み込みと再生はローカルで完結します)。

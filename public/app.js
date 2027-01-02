@@ -1,5 +1,5 @@
 'use strict';
-// Logger Viewer。地図は Leaflet + 無料タイル(OpenStreetMap / 国土地理院)。
+// Logger Viewer。地図は Leaflet + 無料タイル(国土地理院 / Esri)。
 
 const $ = (id) => document.getElementById(id);
 
@@ -8,12 +8,11 @@ const map = L.map('map', { zoomControl: true, preferCanvas: true, maxZoom: 22 })
 // maxNativeZoom を超えた分は、最大ズームのタイルを引き伸ばして拡大する(サーキットの細部を大きく見るため)
 const GSI = '<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a>';
 const baseLayers = {
-  'OpenStreetMap': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 22, maxNativeZoom: 19, attribution: '© OpenStreetMap contributors' }),
   '地理院 標準地図': L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', { maxZoom: 22, maxNativeZoom: 18, attribution: GSI }),
   '地理院 空中写真': L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', { maxZoom: 22, maxNativeZoom: 18, attribution: GSI }),
   'Esri 衛星写真': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 22, maxNativeZoom: 19, attribution: 'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community' }),
 };
-let baseName = 'OpenStreetMap';
+let baseName = '地理院 標準地図';
 try { const v = localStorage.getItem('baseLayer'); if (v && baseLayers[v]) baseName = v; } catch (e) { /* 保存できなくても動く */ }
 baseLayers[baseName].addTo(map);
 L.control.layers(baseLayers, null, { position: 'topright' }).addTo(map);
