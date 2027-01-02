@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// ESP32 ログビューワー。依存なし(Leaflet は vendor/ に同梱)。
+// ESP32 ログビューワーのローカル用サーバー。依存なし(Leaflet は public/vendor/ に同梱)。
+// public/ を配り、加えて logs/ の CSV を /api/files(一覧)・/api/file(中身)で出す。
+// Cloudflare に置くときはこのファイルは使わず、public/ だけを静的に配る(wrangler.jsonc)。
 // 使い方: node server.js [ログのディレクトリ(既定: logs)] [PORT(既定: 3000)]
 const http = require('http');
 const fs = require('fs');
@@ -7,11 +9,11 @@ const path = require('path');
 
 const logDir = path.resolve(process.argv[2] || path.join(__dirname, 'logs'));
 const port = Number(process.argv[3] || process.env.PORT || 3000);
-const roots = { public: path.join(__dirname, 'public'), vendor: path.join(__dirname, 'vendor') };
+const publicDir = path.join(__dirname, 'public');
 
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.png': 'image/png',
+  '.png': 'image/png', '.csv': 'text/csv; charset=utf-8',
 };
 
 function send(res, code, body, type = 'text/plain; charset=utf-8') {
@@ -61,8 +63,7 @@ const server = http.createServer((req, res) => {
     }
   }
 
-  if (url.pathname.startsWith('/vendor/')) return serveStatic(res, roots.vendor, url.pathname.slice('/vendor/'.length));
-  serveStatic(res, roots.public, url.pathname === '/' ? 'index.html' : url.pathname.slice(1));
+  serveStatic(res, publicDir, url.pathname === '/' ? 'index.html' : url.pathname.slice(1));
 });
 
 server.listen(port, '127.0.0.1', () => {

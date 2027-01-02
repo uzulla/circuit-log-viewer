@@ -1,3 +1,4 @@
-# 実走ログは位置情報を含むのでコミットしない(demo.csv だけ合成データなので入れる)
+# 実走ログは位置情報を含むのでコミットしない(合成データのデモは public/demo.csv)
 logs/*
-!logs/demo.csv
+.wrangler/
+node_modules/

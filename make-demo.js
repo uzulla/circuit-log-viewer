@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 動作確認用の合成ログ logs/demo.csv を作る(実在の場所ではないコース、約 180 秒、25Hz)。
+// 動作確認用の合成ログ public/demo.csv を作る(実在の場所ではないコース、約 180 秒、25Hz)。
 // コースは直線 2 本と半円 2 つ(右回り)。カーブでは車体が内側を向き(スリップ)、後半の周ほど大きく滑る。
 // ジャイロにはバイアスとノイズを足してある(車体の向きの推定が補正できるかを見るため)。
 const fs = require('fs');
@@ -76,5 +76,5 @@ const out = [
   ...rows,
 ].join('\n') + '\n';
 fs.mkdirSync(path.join(__dirname, 'logs'), { recursive: true });
-fs.writeFileSync(path.join(__dirname, 'logs', 'demo.csv'), out);
-console.log(`logs/demo.csv: ${rows.length} rows, ${(s / LAP).toFixed(1)} laps`);
+fs.writeFileSync(path.join(__dirname, 'public', 'demo.csv'), out);
+console.log(`public/demo.csv: ${rows.length} rows, ${(s / LAP).toFixed(1)} laps`);
