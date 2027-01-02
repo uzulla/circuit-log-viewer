@@ -703,6 +703,16 @@ function ensureDelta() {
   r.delta = { sel: rb.sel, ref: b, arr, scale: Math.max(0.5, Math.ceil(p95 * 2) / 2) };
   return r.delta;
 }
+// 差をセクターごとに見る: 見ているラップでセクターの区切りを通るたびに、差を 0 に戻す(その区切りを通った時点の差を引く)。
+// 戻り値は、区切りを通った時刻 t と、その時点の差 v の並び(時刻順)。「B をセクターごとに並べ直す」を外しているか、区切りが無ければ空
+function deltaBases(dl) {
+  if (!ghostBySector || !D.sectors || !D.lap || !D.lap.laps[curLap]) return [];
+  return D.sectors.marks.map((m) => m.at[curLap]).filter((t) => isFinite(t)).sort((a, b) => a - b)
+    .map((t) => ({ t, v: dl.arr[Math.min(D.n - 1, upperBound(D.t, t))] })).filter((x) => isFinite(x.v));
+}
+// 行 i が入っているセクターの番号(0 = 最初の区切りの手前)と、そのセクターの中での差
+function deltaSeg(bases, i) { let k = 0; while (k < bases.length && D.t[i] > bases[k].t) k++; return k; }
+const deltaIn = (dl, bases, i, k = deltaSeg(bases, i)) => dl.arr[i] - (k ? bases[k - 1].v : 0);
 // グラフに B のラップを重ねるための対応: A の今のラップの各行 → 同じ地点(走行距離の割合)にいる B の行
 function lapOverlay() {
   if (!circuitOn || !D || !D.lap) return null;
@@ -790,11 +800,26 @@ function drawLaps() {
   const cur = D.lap.laps[curLap];
   if (cur) paintLap(D, cur, { weight: 2.5, opacity: 1 });  // A のラップ: 細く不透明で上に重ねる
 }
+// ラップ表の「差」: A で選んでいるラップのタイムとの差(A の表も B の表も)。A で選んでいないとき(サーキットモードを外したとき)は、その表のベストとの差
+function lapDiff(d, l) {
+  if (l.outlier) return '参考';
+  const ref = D && D.lap && D.lap.laps[curLap] ? D.lap.laps[curLap] : d.lap.best;
+  if (!ref) return '';
+  const v = l.time - ref.time;
+  return `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(3)}`;
+}
+// 差の欄に入れる: 遅い(+)は赤、速い(−)は青。ちょうど 0 と「参考」は色を付けない
+function setLapDiff(row, d, l) {
+  const el = row.querySelector('.diff'), text = lapDiff(d, l), zero = /^.0\.000$/.test(text);
+  el.textContent = text;
+  el.classList.toggle('plus', text[0] === '+' && !zero);
+  el.classList.toggle('minus', text[0] === '−' && !zero);
+}
 function updateLapRows() {
   if (!D) return;
-  [...$('lapsA').children].forEach((row, k) => row.classList.toggle('cur', k === curLap));
   const b = BD();
-  [...$('lapsB').children].forEach((row, k) => row.classList.toggle('sel', !!b.lap && k === b.lap.sel));
+  [...$('lapsA').children].forEach((row, k) => { row.classList.toggle('cur', k === curLap); setLapDiff(row, D, D.lap.laps[k]); });
+  [...$('lapsB').children].forEach((row, k) => { row.classList.toggle('sel', !!b.lap && k === b.lap.sel); setLapDiff(row, b, b.lap.laps[k]); });
 }
 // B のラップを選ぶ(もう一度で外す)
 function setSelLap(k) {
@@ -820,18 +845,18 @@ function renderLaps(side, d) {
   const nsec = sc ? sc.marks.length + 1 : 0;
   sum.textContent = `${r.laps.length} 周 / ベスト ${r.best ? fmtLap(r.best.time) : '--'} / 平均 ${fmtLap(r.avg)}` +
     (sc && isFinite(sc.ideal) ? ` / 理論ベスト ${fmtLap(sc.ideal)}` : '') + ` / 計測ライン: ${r.gate.fromA ? 'A と同じ' : r.gate.placed ? '手動' : d.circuit && r.gate.manual ? d.circuit.name : '自動'}`;
-  // 列: 周 / タイム / ベストとの差 / セクター 1..n
+  // 列: 周 / タイム / A で選んだラップとの差 / セクター 1..n
   const cols = `3em 6.5em 5.5em${' 5.5em'.repeat(nsec)}`;
   head.style.setProperty('--cols', cols);
   box.style.setProperty('--cols', cols);
-  head.innerHTML = `<span>周</span><span>タイム</span><span>差</span>${Array.from({ length: nsec }, (_, j) => `<span>S${j + 1}</span>`).join('')}`;
+  head.innerHTML = `<span>周</span><span>タイム</span><span title="A で選んでいるラップとのタイムの差(+ = そのラップの方が遅い)">差</span>${Array.from({ length: nsec }, (_, j) => `<span>S${j + 1}</span>`).join('')}`;
   const fs = (v) => (isFinite(v) ? (v >= 60 ? fmtLap(v) : v.toFixed(3)) : '--');
   r.laps.forEach((l, i) => {
     const row = document.createElement('div');
     row.className = 'lap' + (l === r.best ? ' best' : '') + (l.outlier ? ' out' : '');
-    const diff = r.best && !l.outlier ? `+${(l.time - r.best.time).toFixed(3)}` : l.outlier ? '参考' : '';
     const secs = sc ? sc.times[i].map((v, j) => `<span class="sec${!l.outlier && v === sc.best[j] ? ' sbest' : ''}">${fs(v)}</span>`).join('') : '';
-    row.innerHTML = `<span>${i + 1}</span><span>${fmtLap(l.time)}</span><span class="diff">${diff}</span>${secs}`;
+    row.innerHTML = `<span>${i + 1}</span><span>${fmtLap(l.time)}</span><span class="diff"></span>${secs}`;
+    setLapDiff(row, d, l);
     row.title = side === 'A' ? 'タップ / Enter: A のラップに選ぶ(このラップの頭へ)' : 'タップ / Enter: B のラップに選ぶ(もう一度で外す)';
     row.tabIndex = 0; // キーボードでも選べるようにする
     row.setAttribute('role', 'button');
@@ -1275,7 +1300,10 @@ function show(T) {
   $('g').textContent = D.hasG ? fnum(D.dynG[i], 2, ' G') : '--';
   $('dist').textContent = `${fmtKm(D.cum[i])} / ${fmtKm(D.distance)}`;
   const dl = circuitOn ? ensureDelta() : null;
-  $('delta').textContent = dl && isFinite(dl.arr[i]) ? `${dl.arr[i] >= 0 ? '+' : '−'}${Math.abs(dl.arr[i]).toFixed(3)} s` : '--';
+  // B との差: セクターごとに 0 に戻す設定で区切りがあれば「このセクターの中での差 / ラップの頭からの差」、無ければラップの頭からの差
+  const fd = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(3)} s`;
+  const bases = dl ? deltaBases(dl) : [];
+  $('delta').textContent = dl && isFinite(dl.arr[i]) ? (bases.length ? `${fd(deltaIn(dl, bases, i))} (周 ${fd(dl.arr[i])})` : fd(dl.arr[i])) : '--';
   $('fblr').textContent = isFinite(D.fb[i]) ? `${signed(D.fb[i])} / ${signed(D.lr[i])} G` : '--';
   drawBall(i);
   $('gbar').style.width = D.hasG && Number.isFinite(D.dynG[i]) ? Math.min(100, D.dynG[i] / Math.max(1.5, D.gmax) * 100) + '%' : '0';
@@ -1435,19 +1463,31 @@ function layoutChart() {
   };
   // 線の色は A = 赤、B = 青(どの段も同じ。段の中身は左の見出しで分かる)。目盛りは A と B の大きい方に合わせる
   const spOf = (d) => Float64Array.from({ length: d.n }, (_, i) => (d.fix[i] === 3 ? d.speed_kmh[i] : NaN));
-  const vmax = ov ? Math.max(D.vmax, ov.b.vmax) : D.vmax, gmax = ov ? Math.max(D.gmax, ov.b.gmax) : D.gmax;
+  const vmax = ov ? Math.max(D.vmax, ov.b.vmax) : D.vmax;
+  // G の目盛りは、いま見えている範囲の最大に合わせる(ログのどこかに大きな値が 1 つあると、ほかの区間が平らになって読めない)
+  let gmax = 0;
+  for (let i = i0; i < i1; i++) { const v = D.dynG[i]; if (v > gmax) gmax = v; }
+  if (ov) for (let i = Math.max(ov.i0, i0); i < Math.min(ov.i1, i1); i++) { const v = ov.b.dynG[ov.rows[i - ov.i0]]; if (v > gmax) gmax = v; }
   const spA = spOf(D);
   plot(spA, ov && (ov.b === D ? spA : spOf(ov.b)), yTop(0), yBot(0), Math.max(10, Math.ceil(vmax / 10) * 10), CHART_A, '速度', 'km/h');
   plot(D.dynG, ov && ov.b.dynG, yTop(1), yBot(1), Math.max(0.5, Math.ceil(gmax * 4) / 4), CHART_A, 'G', 'G');
   if (delta) { // B のラップとの差。上 = 遅い(+)、下 = 速い(−)
-    const y0 = yTop(2), y1 = yBot(2), ym = (y0 + y1) / 2, sc = delta.scale, half = (y1 - y0) / 2;
-    frame(y0, y1, 'Δ', `+${sc.toFixed(1)}s`, `−${sc.toFixed(1)}s`);
+    // 目盛りは、いま見えている範囲の差の大きさに合わせる(ログ全体の周に合わせると、差の小さい周どうしでは線が平らになって読めない)
+    let peak = 0;
+    // 見ているラップの行だけを使う(範囲の端に掛かる前後の周の行は、その周の差なので入れない)
+    const inLap = (i) => D.t[i] > V.c0 && D.t[i] <= V.c1;
+    const bases = deltaBases(delta); // セクターの区切りごとに 0 に戻す(設定による)
+    for (let i = i0; i < i1; i++) { const v = Math.abs(deltaIn(delta, bases, i)); if (v > peak && inLap(i)) peak = v; }
+    const sc = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find((v) => v >= peak * 1.05) || Math.ceil(peak / 500) * 500;
+    const y0 = yTop(2), y1 = yBot(2), ym = (y0 + y1) / 2, half = (y1 - y0) / 2;
+    frame(y0, y1, 'Δ', `+${sc < 1 ? sc.toFixed(1) : sc}s`, `−${sc < 1 ? sc.toFixed(1) : sc}s`);
     c.strokeStyle = '#4a526e'; c.beginPath(); c.moveTo(padL, ym); c.lineTo(w - padR, ym); c.stroke();
     c.lineWidth = 1.5;
-    let px = null, py = null, pc = null;
+    let px = null, py = null, pseg = -1;
     for (let i = i0; i < i1; i += stepV) {
-      const v = delta.arr[i];
-      if (!isFinite(v)) { px = null; continue; }
+      const seg = deltaSeg(bases, i), v = deltaIn(delta, bases, i, seg);
+      if (!isFinite(v) || !inLap(i)) { px = null; continue; }
+      if (seg !== pseg) { px = null; pseg = seg; } // 区切りで 0 に戻るところは、線をつながない
       const x = xOf(D.t[i]), y = ym - Math.max(-1, Math.min(1, v / sc)) * half;
       if (px !== null) { c.strokeStyle = v >= 0 ? '#ff7a7a' : '#5ee08a'; c.beginPath(); c.moveTo(px, py); c.lineTo(x, y); c.stroke(); }
       px = x; py = y;
@@ -1489,6 +1529,11 @@ function layoutChart() {
     c.strokeStyle = 'rgba(255,255,255,.25)'; c.lineWidth = 1; c.beginPath();
     for (const l of D.lap.laps) { if (l.start < R.t0 || l.start > R.t1) continue; const x = xOf(l.start); c.moveTo(x, 0); c.lineTo(x, h); }
     c.stroke();
+    if (D.sectors && D.lap.laps[curLap]) { // 見ているラップのセクターの区切り(地図の区切りと同じ黄色)
+      c.strokeStyle = 'rgba(255,212,0,.45)'; c.beginPath();
+      for (const m of D.sectors.marks) { const t = m.at[curLap]; if (!isFinite(t) || t < R.t0 || t > R.t1) continue; const x = xOf(t); c.moveTo(x, 0); c.lineTo(x, h); }
+      c.stroke();
+    }
   }
   chartGeom = { padL, padR, w, R };
   updateScrollbar();
@@ -1765,8 +1810,9 @@ function askConfirm(msg) {
   });
 }
 const askOther = (name, other) => askConfirm(`${name} は、${other} とは別のサーキットの CSV かもしれません。本当にロードしますか？`);
-// A に CSV を開く。B に別の CSV を開いてあれば、それは残す(新しい A の計測ラインで切り直す)
-async function load(text, name, demo) {
+// A に CSV を開く。B に別の CSV を開いてあれば、それは残す(新しい A の計測ラインで切り直す)。
+// 戻り値は、開いたかどうか(読めなかった / 確認でやめたら false)。loadB・loadFile も同じ
+async function load(text, name, demo, noAsk) { // noAsk: B もこのあと入れ替えるので、今の B とは比べない
   loadSeq++; // 保留中のサーバー読み込みを無効にする
   let d;
   try {
@@ -1778,27 +1824,29 @@ async function load(text, name, demo) {
     D = null; DB = null;
     clearView();
     $('notice').textContent = e.message;
-    return;
+    return false;
   }
   // B に開いてある CSV と別のサーキットかもしれないときは、開く前に聞く(やめたら今のまま)
-  if (DB && otherCircuit(d, DB) && !(await askOther(name, `B の ${DB.name}`))) return;
+  if (!noAsk && DB && otherCircuit(d, DB) && !(await askOther(name, `B の ${DB.name}`))) return false;
   setPlaying(false);
   map.closePopup(); // 前のログの地図メニュー(計測ライン・セクター)を残さない
   D = d;
   syncB();
   showLog(undefined, true);
+  return true;
 }
 // B に CSV を開く。A がまだ無ければ A に開く
 async function loadB(text, name) {
   if (!D) return load(text, name);
   loadSeq++;
   let d;
-  try { d = build(parseCsv(text), name); } catch (e) { $('notice').textContent = `B: ${e.message}`; return; } // 読めなければ、今の B のまま
-  if (otherCircuit(D, d) && !(await askOther(name, `A の ${D.demo ? 'デモ' : D.name}`))) return;
+  try { d = build(parseCsv(text), name); } catch (e) { $('notice').textContent = `B: ${e.message}`; return false; } // 読めなければ、今の B のまま
+  if (otherCircuit(D, d) && !(await askOther(name, `A の ${D.demo ? 'デモ' : D.name}`))) return false;
   map.closePopup();
   DB = d;
   syncB();
   showLog(T, false);
+  return true;
 }
 // B の CSV を閉じて、A と同じ CSV にする
 function closeB() {
@@ -1907,24 +1955,39 @@ function loadServer(name, side = 'A') {
 // 開くログがまだ無いとき(一覧が空 = 静的ホスティングなど)は、画面が空にならないよう合成データのデモを出しておく
 const loadDemo = () => loadUrl('/demo.csv.gz', 'demo.csv.gz', true);
 // await 中に別のファイルが選ばれたら、遅れて解決した古い方は捨てる
-async function loadFile(f, side = 'A') {
+async function loadFile(f, side = 'A', noAsk = false) {
   const seq = ++loadSeq;
   beginBusy(seq, `${f.name} を読み込み中…`);
   try {
     let text;
     await painted(); // 大きいファイルは読むだけでも時間がかかるので、先に覆いを出す
-    try { text = await readCsvText(f); await painted(); } catch (e) { if (seq === loadSeq) loadFailed(e, side); return; }
-    if (seq !== loadSeq) return;
+    try { text = await readCsvText(f); await painted(); } catch (e) { if (seq === loadSeq) loadFailed(e, side); return false; }
+    if (seq !== loadSeq) return false;
     $('files' + side).value = ''; // 選択欄を空に戻す(表示中のログと食い違わせない。同じ項目も選び直せる)
-    if (side === 'B') await loadB(text, csvName(f.name)); else await load(text, csvName(f.name));
+    return side === 'B' ? await loadB(text, csvName(f.name)) : await load(text, csvName(f.name), false, noAsk);
   } finally {
     endBusy(seq);
+  }
+}
+// ファイルを開く。1 つなら side に。2 つ以上なら、どちらの欄で選んでも(落としても)、名前の順に 1 つ目を A、2 つ目を B に開く
+async function loadFiles(files, side) {
+  const list = [...files];
+  if (list.length < 2) { if (list[0]) await loadFile(list[0], side); return; }
+  list.sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }));
+  const [fa, fb] = list;
+  // A が開けなかったら、B には進まない(今の B もそのまま。注意書きは A の分が出ている)。名前ではなく、今回の読み込みの結果で見る
+  if (!(await loadFile(fa, 'A', true))) return;
+  if (DB) closeB(); // 前の B は残さない(2 つ目を開くのをやめたら、B は A と同じ CSV)
+  const okB = await loadFile(fb, 'B');
+  if (list.length > 2) { // 実際に開けた分だけを言う
+    const what = okB ? `${fa.name} を A、${fb.name} を B に開きました` : `${fa.name} を A に開きました。${fb.name} は B に開いていません`;
+    $('notice').textContent = ($('notice').textContent ? $('notice').textContent + ' / ' : '') + `開けるのは 2 つまでです(${what})`;
   }
 }
 // ラップ欄の A / B それぞれの「CSV を開く」と、ローカルの一覧
 for (const side of ['A', 'B']) {
   $('open' + side).onclick = () => $('pick' + side).click();
-  $('pick' + side).onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f, side); };
+  $('pick' + side).onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; loadFiles(files, side); };
   $('files' + side).onchange = (e) => e.target.value && loadServer(e.target.value, side);
 }
 $('closeB').onclick = closeB;
@@ -1965,7 +2028,7 @@ $('gapmode').onchange = (e) => {
 $('bysector').onchange = (e) => {
   ghostBySector = e.target.checked;
   try { localStorage.setItem('ghostBySector', ghostBySector ? '1' : '0'); } catch (err) { /* 無視 */ }
-  if (D) show(T);
+  if (D) { layoutChart(); show(T); } // グラフの Δ も、セクターごとに 0 に戻すかが変わる
 };
 try { if (localStorage.getItem('ghostBySector') === '0') { ghostBySector = false; $('bysector').checked = false; } } catch (e) { /* 既定 */ }
 $('density').onchange = (e) => { trackHz = +e.target.value; if (D && D.nvalid) drawPath(); };
@@ -1988,8 +2051,8 @@ addEventListener('dragover', (e) => { // 枠の外では「落とせない」カ
 });
 addEventListener('drop', (e) => {
   e.preventDefault(); dragDepth = 0; markDrop(false);
-  const side = dropSide(e), f = e.dataTransfer.files[0];
-  if (f && side) loadFile(f, side);
+  const side = dropSide(e);
+  if (side) loadFiles(e.dataTransfer.files, side);
 });
 
 (async function init() {
