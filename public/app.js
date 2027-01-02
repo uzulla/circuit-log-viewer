@@ -884,6 +884,8 @@ function drawPath() {
   // ウィンドウの高さの 7 割まで。ただし地図が MAP_MIN より低くならない範囲
   // (ウィンドウから上のバーと下の再生・グラフを引いた残りを、地図とラップ表で分け合う)
   const maxH = () => {
+    // 幅の狭い画面はページ全体をスクロールするので、地図と分け合わない
+    if (window.matchMedia('(max-width: 800px)').matches) return Math.max(MIN, window.innerHeight * 0.7);
     const room = window.innerHeight - document.querySelector('header').offsetHeight - document.querySelector('footer').offsetHeight - MAP_MIN;
     return Math.max(MIN, Math.min(window.innerHeight * 0.7, room));
   };
@@ -1417,7 +1419,7 @@ function drawCursor(T) {
   const dpr = window.devicePixelRatio || 1;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, cv.width, cv.height);
-  if (base) ctx.drawImage(base, 0, 0);
+  if (base && base.width && base.height) ctx.drawImage(base, 0, 0); // 幅 0(まだ配置前)のキャンバスは描けない
   if (!D || !chartGeom) return;
   const { padL, padR, w, R } = chartGeom;
   if (T < R.t0 || T > R.t1) return;
@@ -1443,12 +1445,48 @@ function followChart(t) {
 }
 // 左ボタン = シーク、右(または中)ボタンのドラッグ = 左右に移動(つかんで動かす向き)
 let dragging = false, panning = null;
+// 指 2 本(タッチ): つまむ = 拡大 / 縮小、2 本のまま左右に動かす = 左右に移動。指の下の時刻がずれないように範囲を決める
+const touches = new Map(); // pointerId -> { x, y }
+let pinch = null, touchT0 = null; // touchT0: 1 本目の指でシークする前の時刻(2 本目が来たら戻す)
+function pinchState() {
+  const [a, b] = [...touches.values()];
+  const rect = cv.getBoundingClientRect(), { padL, padR, w } = chartGeom;
+  const f = Math.min(1, Math.max(0, ((a.x + b.x) / 2 - rect.left - padL) / (w - padL - padR)));
+  return { d: Math.max(24, Math.hypot(a.x - b.x, a.y - b.y)), f };
+}
+function startPinch() { // 今の 2 本の指の位置と表示範囲を基準にする
+  const R = chartRange(), st = pinchState();
+  pinch = { d: st.d, span: R.t1 - R.t0, anchor: R.t0 + st.f * (R.t1 - R.t0) };
+}
+function pinchMove() {
+  const { d, f } = pinchState(), full = V.t1 - V.t0;
+  const ns = Math.min(full, Math.max(Math.min(5, full), pinch.span * pinch.d / d));
+  if (ns >= full - 1e-6) CZ = null;
+  else { const t0 = Math.min(V.t1 - ns, Math.max(V.t0, pinch.anchor - f * ns)); CZ = { t0, t1: t0 + ns }; }
+  layoutChart(); drawCursor(T);
+}
 cv.addEventListener('pointerdown', (e) => {
   cv.setPointerCapture(e.pointerId);
+  if (e.pointerType === 'touch') {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size >= 2) {
+      dragging = false;
+      if (touches.size === 2 && D && chartGeom) {
+        if (touchT0 !== null) { setTime(touchT0); touchT0 = null; } // 1 本目で動かしたカーソルを戻す
+        startPinch();
+      }
+      return;
+    }
+    touchT0 = T;
+  }
   if (e.button === 1 || e.button === 2) { e.preventDefault(); panning = { x: e.clientX }; return; }
   dragging = true; seekFromEvent(e);
 });
 cv.addEventListener('pointermove', (e) => {
+  if (touches.has(e.pointerId)) {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size >= 2) { if (pinch && touches.size === 2) pinchMove(); return; }
+  }
   if (panning && chartGeom) {
     const { padL, padR, w, R } = chartGeom;
     panChart(-(e.clientX - panning.x) / (w - padL - padR) * (R.t1 - R.t0));
@@ -1456,7 +1494,12 @@ cv.addEventListener('pointermove', (e) => {
   } else if (dragging) seekFromEvent(e);
 });
 // 操作が中断されたとき(pointercancel)も終わらせる。残すと、ボタンを押していないのにシークや移動が続く
-for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, () => { dragging = false; panning = null; });
+for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, (e) => {
+  dragging = false; panning = null;
+  touches.delete(e.pointerId); pinch = null; // 指が 1 本残っても、離すまでシークはしない
+  if (touches.size === 2 && D && chartGeom) startPinch(); // 3 本目を離して 2 本に戻ったら、そこから続ける
+  if (!touches.size) touchT0 = null;
+});
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // スクロールバー: つまみ = グラフに見えている範囲。つまみのドラッグで移動、溝のクリックで 1 画面ずつ移動
@@ -1568,6 +1611,7 @@ $('seek').oninput = (e) => setTime(+e.target.value);
 $('fit').onclick = () => D && fitTrack();
 document.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+  if (isBusy()) return; // 読み込み中の覆いが出ている間は、ショートカットも受けない
   if (e.metaKey || e.ctrlKey || e.altKey) return; // ブラウザや OS のショートカット(Cmd+[ = 戻る など)と一緒には動かさない
   if (e.code === 'Space') { e.preventDefault(); setPlaying(!playing, 1); } // 逆再生のあとでも、再生は順方向
   else if (e.code === 'Comma') stepFrame(-1);
@@ -1651,17 +1695,36 @@ async function readCsvText(blob) {
 }
 // 計測ライン・セクターの保存のキーには、圧縮の有無で変わらない名前を使う(log.csv.gz → log.csv)
 const csvName = (name) => name.replace(/\.gz$/i, '');
+// ---- 読み込み中の覆い ----
+// ページを開いた直後(HTML に書いてある)と、ログを取ってきて解析している間は、画面を覆って操作を受けない。
+// 覆いは「ページを開いてから init が終わるまで」と「いちばん新しい読み込み」のもの。途中で別のログが選ばれて
+// 置き換えられた古い読み込みは、まだ通信が終わっていなくても覆いを残さない(新しい方が終われば操作できる)
+let busyInit = true, busyLoad = 0; // busyLoad: 覆いを出している読み込みの番号(loadSeq)。0 = なし
+const isBusy = () => busyInit || busyLoad !== 0;
+function showBusy() {
+  const busy = isBusy();
+  $('loading').hidden = !busy;
+  for (const el of document.body.children) if (el.id !== 'loading' && el.tagName !== 'SCRIPT') el.inert = busy; // キーボードでも触れない
+}
+function beginBusy(seq, msg) { busyLoad = seq; $('loadingmsg').textContent = msg; showBusy(); }
+function endBusy(seq) { if (busyLoad === seq) { busyLoad = 0; showBusy(); } }
+// 覆いを実際に描かせてから重い処理(解析は同期で、その間は画面が止まる)に入る。裏のタブでは描画が来ないので、待ちすぎない
+const painted = () => new Promise((r) => { const t = setTimeout(r, 150); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); r(); })); });
 async function loadUrl(url, name, demo) {
   const seq = ++loadSeq;
+  beginBusy(seq, demo ? 'デモを読み込み中…' : `${name} を読み込み中…`);
   try {
     const r = await fetch(url);
     if (seq !== loadSeq) return;
     if (!r.ok) { loadFailed(); return; }
     const text = await readCsvText(await r.blob());
+    await painted();
     if (seq !== loadSeq) return;
     load(text, csvName(name), demo);
   } catch (e) {
     if (seq === loadSeq) loadFailed(e);
+  } finally {
+    endBusy(seq);
   }
 }
 function loadServer(name) {
@@ -1674,9 +1737,15 @@ $('files').onchange = (e) => e.target.value && loadServer(e.target.value);
 // await 中に別のファイルが選ばれたら、遅れて解決した古い方は捨てる
 async function loadFile(f) {
   const seq = ++loadSeq;
-  let text;
-  try { text = await readCsvText(f); } catch (e) { if (seq === loadSeq) loadFailed(e); return; }
-  if (seq === loadSeq) { $('files').value = ''; load(text, csvName(f.name)); } // 選択欄を空に戻す(表示中のログと食い違わせない。同じ項目も選び直せる)
+  beginBusy(seq, `${f.name} を読み込み中…`);
+  try {
+    let text;
+    await painted(); // 大きいファイルは読むだけでも時間がかかるので、先に覆いを出す
+    try { text = await readCsvText(f); await painted(); } catch (e) { if (seq === loadSeq) loadFailed(e); return; }
+    if (seq === loadSeq) { $('files').value = ''; load(text, csvName(f.name)); } // 選択欄を空に戻す(表示中のログと食い違わせない。同じ項目も選び直せる)
+  } finally {
+    endBusy(seq);
+  }
 }
 $('pick').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); };
 function updateGapInfo() {
@@ -1727,6 +1796,7 @@ addEventListener('drop', async (e) => {
 
 (async function init() {
   const seq = loadSeq; // 一覧を待つ間にユーザーが別のファイルを選んだら、自動では何も開かない
+  try {
   layoutChart();
   const files = await listLogs();
   for (const f of files) catalog.set(f.name, f);
@@ -1737,6 +1807,9 @@ addEventListener('drop', async (e) => {
   // 実走ログ(最も大きい CSV)があれば最初に開く。無ければデモ
   const pick = files.slice().sort((a, b) => b.size - a.size)[0];
   if (pick) { sel.value = pick.name; loadServer(pick.name); } else loadDemo();
+  } finally {
+    busyInit = false; showBusy(); // ページを開いたときの分。ログの読み込みが始まっていれば、覆いはそれが終わるまで残る
+  }
 })();
 
 $('circuit').onchange = (e) => {
@@ -1751,6 +1824,24 @@ $('circuit').onchange = (e) => {
   layoutChart();
   show(T);
 };
+
+// ---- 上のバーの設定をたたむ(幅の狭い画面では、はじめからたたんでおく。選んだ状態はブラウザに覚えておく) ----
+(function () {
+  const btn = $('optsbtn'), head = document.querySelector('header');
+  const set = (open) => {
+    head.classList.toggle('min', !open);
+    btn.setAttribute('aria-expanded', String(open));
+    map.invalidateSize(); // バーの高さが変わると地図の高さも変わる
+  };
+  let open = !window.matchMedia('(max-width: 800px)').matches;
+  try { const v = localStorage.getItem('headerOpts'); if (v === '1' || v === '0') open = v === '1'; } catch (e) { /* 既定 */ }
+  set(open);
+  btn.onclick = () => {
+    open = !open;
+    set(open);
+    try { localStorage.setItem('headerOpts', open ? '1' : '0'); } catch (e) { /* 無視 */ }
+  };
+})();
 
 $('dim').oninput = (e) => {
   setMapDim(+e.target.value);
