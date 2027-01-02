@@ -794,12 +794,28 @@ function updateLapRows() {
   if (!D) return;
   [...$('lapsA').children].forEach((row, k) => row.classList.toggle('cur', k === curLap));
   const b = BD();
-  [...$('lapsB').children].forEach((row, k) => row.classList.toggle('sel', !!b.lap && k === b.lap.sel));
+  [...$('lapsA').children].forEach((row, k) => { row.classList.toggle('cur', k === curLap); setLapDiff(row, D, D.lap.laps[k]); });
+  [...$('lapsB').children].forEach((row, k) => { row.classList.toggle('sel', !!b.lap && k === b.lap.sel); setLapDiff(row, b, b.lap.laps[k]); });
 }
 // B のラップを選ぶ(もう一度で外す)
 function setSelLap(k) {
   const b = BD();
   if (!b || !b.lap) return;
+// ラップ表の「差」: A で選んでいるラップのタイムとの差(A の表も B の表も)。A で選んでいないとき(サーキットモードを外したとき)は、その表のベストとの差
+function lapDiff(d, l) {
+  if (l.outlier) return '参考';
+  const ref = D && D.lap && D.lap.laps[curLap] ? D.lap.laps[curLap] : d.lap.best;
+  if (!ref) return '';
+  const v = l.time - ref.time;
+  return `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(3)}`;
+}
+// 差の欄に入れる: 遅い(+)は赤、速い(−)は青。ちょうど 0 と「参考」は色を付けない
+function setLapDiff(row, d, l) {
+  const el = row.querySelector('.diff'), text = lapDiff(d, l), zero = /^.0\.000$/.test(text);
+  el.textContent = text;
+  el.classList.toggle('plus', text[0] === '+' && !zero);
+  el.classList.toggle('minus', text[0] === '−' && !zero);
+}
   b.lap.sel = b.lap.sel === k ? -1 : k;
   updateLapRows();
   drawLaps();
@@ -820,18 +836,19 @@ function renderLaps(side, d) {
   const nsec = sc ? sc.marks.length + 1 : 0;
   sum.textContent = `${r.laps.length} 周 / ベスト ${r.best ? fmtLap(r.best.time) : '--'} / 平均 ${fmtLap(r.avg)}` +
     (sc && isFinite(sc.ideal) ? ` / 理論ベスト ${fmtLap(sc.ideal)}` : '') + ` / 計測ライン: ${r.gate.fromA ? 'A と同じ' : r.gate.placed ? '手動' : d.circuit && r.gate.manual ? d.circuit.name : '自動'}`;
-  // 列: 周 / タイム / ベストとの差 / セクター 1..n
+  // 列: 周 / タイム / A で選んだラップとの差 / セクター 1..n
   const cols = `3em 6.5em 5.5em${' 5.5em'.repeat(nsec)}`;
   head.style.setProperty('--cols', cols);
   box.style.setProperty('--cols', cols);
-  head.innerHTML = `<span>周</span><span>タイム</span><span>差</span>${Array.from({ length: nsec }, (_, j) => `<span>S${j + 1}</span>`).join('')}`;
+  head.innerHTML = `<span>周</span><span>タイム</span><span title="A で選んでいるラップとのタイムの差(+ = そのラップの方が遅い)">差</span>${Array.from({ length: nsec }, (_, j) => `<span>S${j + 1}</span>`).join('')}`;
   const fs = (v) => (isFinite(v) ? (v >= 60 ? fmtLap(v) : v.toFixed(3)) : '--');
   r.laps.forEach((l, i) => {
     const row = document.createElement('div');
     row.className = 'lap' + (l === r.best ? ' best' : '') + (l.outlier ? ' out' : '');
     const diff = r.best && !l.outlier ? `+${(l.time - r.best.time).toFixed(3)}` : l.outlier ? '参考' : '';
     const secs = sc ? sc.times[i].map((v, j) => `<span class="sec${!l.outlier && v === sc.best[j] ? ' sbest' : ''}">${fs(v)}</span>`).join('') : '';
-    row.innerHTML = `<span>${i + 1}</span><span>${fmtLap(l.time)}</span><span class="diff">${diff}</span>${secs}`;
+    row.innerHTML = `<span>${i + 1}</span><span>${fmtLap(l.time)}</span><span class="diff"></span>${secs}`;
+    setLapDiff(row, d, l);
     row.title = side === 'A' ? 'タップ / Enter: A のラップに選ぶ(このラップの頭へ)' : 'タップ / Enter: B のラップに選ぶ(もう一度で外す)';
     row.tabIndex = 0; // キーボードでも選べるようにする
     row.setAttribute('role', 'button');
