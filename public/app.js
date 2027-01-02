@@ -1810,7 +1810,8 @@ function askConfirm(msg) {
   });
 }
 const askOther = (name, other) => askConfirm(`${name} は、${other} とは別のサーキットの CSV かもしれません。本当にロードしますか？`);
-// A に CSV を開く。B に別の CSV を開いてあれば、それは残す(新しい A の計測ラインで切り直す)
+// A に CSV を開く。B に別の CSV を開いてあれば、それは残す(新しい A の計測ラインで切り直す)。
+// 戻り値は、開いたかどうか(読めなかった / 確認でやめたら false)。loadB・loadFile も同じ
 async function load(text, name, demo, noAsk) { // noAsk: B もこのあと入れ替えるので、今の B とは比べない
   loadSeq++; // 保留中のサーバー読み込みを無効にする
   let d;
@@ -1823,27 +1824,29 @@ async function load(text, name, demo, noAsk) { // noAsk: B もこのあと入れ
     D = null; DB = null;
     clearView();
     $('notice').textContent = e.message;
-    return;
+    return false;
   }
   // B に開いてある CSV と別のサーキットかもしれないときは、開く前に聞く(やめたら今のまま)
-  if (!noAsk && DB && otherCircuit(d, DB) && !(await askOther(name, `B の ${DB.name}`))) return;
+  if (!noAsk && DB && otherCircuit(d, DB) && !(await askOther(name, `B の ${DB.name}`))) return false;
   setPlaying(false);
   map.closePopup(); // 前のログの地図メニュー(計測ライン・セクター)を残さない
   D = d;
   syncB();
   showLog(undefined, true);
+  return true;
 }
 // B に CSV を開く。A がまだ無ければ A に開く
 async function loadB(text, name) {
   if (!D) return load(text, name);
   loadSeq++;
   let d;
-  try { d = build(parseCsv(text), name); } catch (e) { $('notice').textContent = `B: ${e.message}`; return; } // 読めなければ、今の B のまま
-  if (otherCircuit(D, d) && !(await askOther(name, `A の ${D.demo ? 'デモ' : D.name}`))) return;
+  try { d = build(parseCsv(text), name); } catch (e) { $('notice').textContent = `B: ${e.message}`; return false; } // 読めなければ、今の B のまま
+  if (otherCircuit(D, d) && !(await askOther(name, `A の ${D.demo ? 'デモ' : D.name}`))) return false;
   map.closePopup();
   DB = d;
   syncB();
   showLog(T, false);
+  return true;
 }
 // B の CSV を閉じて、A と同じ CSV にする
 function closeB() {
@@ -1958,10 +1961,10 @@ async function loadFile(f, side = 'A', noAsk = false) {
   try {
     let text;
     await painted(); // 大きいファイルは読むだけでも時間がかかるので、先に覆いを出す
-    try { text = await readCsvText(f); await painted(); } catch (e) { if (seq === loadSeq) loadFailed(e, side); return; }
-    if (seq !== loadSeq) return;
+    try { text = await readCsvText(f); await painted(); } catch (e) { if (seq === loadSeq) loadFailed(e, side); return false; }
+    if (seq !== loadSeq) return false;
     $('files' + side).value = ''; // 選択欄を空に戻す(表示中のログと食い違わせない。同じ項目も選び直せる)
-    if (side === 'B') await loadB(text, csvName(f.name)); else await load(text, csvName(f.name), false, noAsk);
+    return side === 'B' ? await loadB(text, csvName(f.name)) : await load(text, csvName(f.name), false, noAsk);
   } finally {
     endBusy(seq);
   }
@@ -1972,11 +1975,14 @@ async function loadFiles(files, side) {
   if (list.length < 2) { if (list[0]) await loadFile(list[0], side); return; }
   list.sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }));
   const [fa, fb] = list;
-  await loadFile(fa, 'A', true);
-  if (!D || D.name !== csvName(fa.name)) return; // A が開けなかったら、B には進まない(注意書きは A の分が出ている)
+  // A が開けなかったら、B には進まない(今の B もそのまま。注意書きは A の分が出ている)。名前ではなく、今回の読み込みの結果で見る
+  if (!(await loadFile(fa, 'A', true))) return;
   if (DB) closeB(); // 前の B は残さない(2 つ目を開くのをやめたら、B は A と同じ CSV)
-  await loadFile(fb, 'B');
-  if (list.length > 2) $('notice').textContent = ($('notice').textContent ? $('notice').textContent + ' / ' : '') + `開けるのは 2 つまでです(${fa.name} を A、${fb.name} を B に開きました)`;
+  const okB = await loadFile(fb, 'B');
+  if (list.length > 2) { // 実際に開けた分だけを言う
+    const what = okB ? `${fa.name} を A、${fb.name} を B に開きました` : `${fa.name} を A に開きました。${fb.name} は B に開いていません`;
+    $('notice').textContent = ($('notice').textContent ? $('notice').textContent + ' / ' : '') + `開けるのは 2 つまでです(${what})`;
+  }
 }
 // ラップ欄の A / B それぞれの「CSV を開く」と、ローカルの一覧
 for (const side of ['A', 'B']) {
