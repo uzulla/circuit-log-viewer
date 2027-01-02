@@ -1454,6 +1454,10 @@ function pinchState() {
   const f = Math.min(1, Math.max(0, ((a.x + b.x) / 2 - rect.left - padL) / (w - padL - padR)));
   return { d: Math.max(24, Math.hypot(a.x - b.x, a.y - b.y)), f };
 }
+function startPinch() { // 今の 2 本の指の位置と表示範囲を基準にする
+  const R = chartRange(), st = pinchState();
+  pinch = { d: st.d, span: R.t1 - R.t0, anchor: R.t0 + st.f * (R.t1 - R.t0) };
+}
 function pinchMove() {
   const { d, f } = pinchState(), full = V.t1 - V.t0;
   const ns = Math.min(full, Math.max(Math.min(5, full), pinch.span * pinch.d / d));
@@ -1469,8 +1473,7 @@ cv.addEventListener('pointerdown', (e) => {
       dragging = false;
       if (touches.size === 2 && D && chartGeom) {
         if (touchT0 !== null) { setTime(touchT0); touchT0 = null; } // 1 本目で動かしたカーソルを戻す
-        const R = chartRange(), st = pinchState();
-        pinch = { d: st.d, span: R.t1 - R.t0, anchor: R.t0 + st.f * (R.t1 - R.t0) };
+        startPinch();
       }
       return;
     }
@@ -1494,6 +1497,7 @@ cv.addEventListener('pointermove', (e) => {
 for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, (e) => {
   dragging = false; panning = null;
   touches.delete(e.pointerId); pinch = null; // 指が 1 本残っても、離すまでシークはしない
+  if (touches.size === 2 && D && chartGeom) startPinch(); // 3 本目を離して 2 本に戻ったら、そこから続ける
   if (!touches.size) touchT0 = null;
 });
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1607,6 +1611,7 @@ $('seek').oninput = (e) => setTime(+e.target.value);
 $('fit').onclick = () => D && fitTrack();
 document.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+  if (isBusy()) return; // 読み込み中の覆いが出ている間は、ショートカットも受けない
   if (e.metaKey || e.ctrlKey || e.altKey) return; // ブラウザや OS のショートカット(Cmd+[ = 戻る など)と一緒には動かさない
   if (e.code === 'Space') { e.preventDefault(); setPlaying(!playing, 1); } // 逆再生のあとでも、再生は順方向
   else if (e.code === 'Comma') stepFrame(-1);
@@ -1692,20 +1697,22 @@ async function readCsvText(blob) {
 const csvName = (name) => name.replace(/\.gz$/i, '');
 // ---- 読み込み中の覆い ----
 // ページを開いた直後(HTML に書いてある)と、ログを取ってきて解析している間は、画面を覆って操作を受けない。
-// 同時に複数の読み込みが走ることがあるので、数で数える(最初の 1 は、ページを開いてから init が終わるまでの分)
-let busyCount = 1;
-function setBusy(on, msg) {
-  busyCount = Math.max(0, busyCount + (on ? 1 : -1));
-  const busy = busyCount > 0;
-  if (on && msg) $('loadingmsg').textContent = msg;
+// 覆いは「ページを開いてから init が終わるまで」と「いちばん新しい読み込み」のもの。途中で別のログが選ばれて
+// 置き換えられた古い読み込みは、まだ通信が終わっていなくても覆いを残さない(新しい方が終われば操作できる)
+let busyInit = true, busyLoad = 0; // busyLoad: 覆いを出している読み込みの番号(loadSeq)。0 = なし
+const isBusy = () => busyInit || busyLoad !== 0;
+function showBusy() {
+  const busy = isBusy();
   $('loading').hidden = !busy;
   for (const el of document.body.children) if (el.id !== 'loading' && el.tagName !== 'SCRIPT') el.inert = busy; // キーボードでも触れない
 }
+function beginBusy(seq, msg) { busyLoad = seq; $('loadingmsg').textContent = msg; showBusy(); }
+function endBusy(seq) { if (busyLoad === seq) { busyLoad = 0; showBusy(); } }
 // 覆いを実際に描かせてから重い処理(解析は同期で、その間は画面が止まる)に入る。裏のタブでは描画が来ないので、待ちすぎない
 const painted = () => new Promise((r) => { const t = setTimeout(r, 150); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); r(); })); });
 async function loadUrl(url, name, demo) {
   const seq = ++loadSeq;
-  setBusy(true, demo ? 'デモを読み込み中…' : `${name} を読み込み中…`);
+  beginBusy(seq, demo ? 'デモを読み込み中…' : `${name} を読み込み中…`);
   try {
     const r = await fetch(url);
     if (seq !== loadSeq) return;
@@ -1717,7 +1724,7 @@ async function loadUrl(url, name, demo) {
   } catch (e) {
     if (seq === loadSeq) loadFailed(e);
   } finally {
-    setBusy(false);
+    endBusy(seq);
   }
 }
 function loadServer(name) {
@@ -1730,14 +1737,14 @@ $('files').onchange = (e) => e.target.value && loadServer(e.target.value);
 // await 中に別のファイルが選ばれたら、遅れて解決した古い方は捨てる
 async function loadFile(f) {
   const seq = ++loadSeq;
-  setBusy(true, `${f.name} を読み込み中…`);
+  beginBusy(seq, `${f.name} を読み込み中…`);
   try {
     let text;
     await painted(); // 大きいファイルは読むだけでも時間がかかるので、先に覆いを出す
     try { text = await readCsvText(f); await painted(); } catch (e) { if (seq === loadSeq) loadFailed(e); return; }
     if (seq === loadSeq) { $('files').value = ''; load(text, csvName(f.name)); } // 選択欄を空に戻す(表示中のログと食い違わせない。同じ項目も選び直せる)
   } finally {
-    setBusy(false);
+    endBusy(seq);
   }
 }
 $('pick').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); };
@@ -1801,7 +1808,7 @@ addEventListener('drop', async (e) => {
   const pick = files.slice().sort((a, b) => b.size - a.size)[0];
   if (pick) { sel.value = pick.name; loadServer(pick.name); } else loadDemo();
   } finally {
-    setBusy(false); // ページを開いたときの分。ログの読み込みが始まっていれば、覆いはそれが終わるまで残る
+    busyInit = false; showBusy(); // ページを開いたときの分。ログの読み込みが始まっていれば、覆いはそれが終わるまで残る
   }
 })();
 
