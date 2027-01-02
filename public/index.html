@@ -87,7 +87,7 @@
 <header>
   <h1>LOGGER VIEWER</h1>
   <select id="files" hidden title="logs/ の CSV(ローカルで起動したときだけ出ます)"></select>
-  <input type="file" id="pick" accept=".csv,text/csv" title="手元の CSV を開く(ブラウザーの中だけで読み、どこにも送りません)">
+  <input type="file" id="pick" accept=".csv,.gz,text/csv,application/gzip" title="手元の CSV(gzip で圧縮した .csv.gz も可)を開く(ブラウザーの中だけで読み、どこにも送りません)">
   <span class="opts">
     <label title="地図タイルの濃さ。下げると、描いた線が見やすくなります">地図の濃さ <input type="range" id="dim" min="10" max="100" step="5" value="55" style="width:90px;vertical-align:middle"></label>
     <label title="検知した周回の範囲だけを表示します。前後5分は測定ミス確認のためグレーで残します(インラップ / アウトラップはその外)"><input type="checkbox" id="circuit" checked> サーキットモード</label>

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 動作確認用の合成ログ public/demo.csv を作る(富士スピードウェイを 3 周、約 7 分、25Hz)。
+// 動作確認用の合成ログ public/demo.csv.gz を作る(gzip で圧縮した CSV。富士スピードウェイを 3 周、約 7 分、25Hz)。
 // 道筋(demo-course.json)は、実走の 3 周分の位置と標高を 5 m ごとに並べ直し、計測ラインの前後でつないでなめらかにした
 // ひと続きの線で、周ごとにライン取りが違う。速度・時刻・G は含まない。
 // 走りはここで作る: カーブの曲がり具合から出せる速度を決め、加速・減速の限界でつなぐ。ホームストレートで止まった状態から
@@ -8,6 +8,7 @@
 // ジャイロにはバイアスとノイズを足してある(車体の向きの推定が補正できるかを見るため)。
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 
 const HZ = 25, G = 9.80665;
 const course = JSON.parse(fs.readFileSync(path.join(__dirname, 'demo-course.json'), 'utf8'));
@@ -107,5 +108,6 @@ const out = [
   't_ms,utc,fix,sats,lat,lon,alt_m,speed_kmh,heading_deg,hacc_m,acc_x,acc_y,acc_z,gyro_x,gyro_y,gyro_z,batt,charging,head_acc_deg',
   ...rows,
 ].join('\n') + '\n';
-fs.writeFileSync(path.join(__dirname, 'public', 'demo.csv'), out);
-console.log(`public/demo.csv: ${rows.length} rows, ${(total / HZ).toFixed(0)} s, ${(M * DS / 1000).toFixed(2)} km, max ${(Math.max(...v) * 3.6).toFixed(0)} km/h`);
+const gz = zlib.gzipSync(out, { level: 9 }); // 読み込みを軽くするため圧縮して置く(ビューワーが展開する)
+fs.writeFileSync(path.join(__dirname, 'public', 'demo.csv.gz'), gz);
+console.log(`public/demo.csv.gz: ${(gz.length / 1024).toFixed(0)} KB (csv ${(out.length / 1024).toFixed(0)} KB), ${rows.length} rows, ${(total / HZ).toFixed(0)} s, ${(M * DS / 1000).toFixed(2)} km, max ${(Math.max(...v) * 3.6).toFixed(0)} km/h`);

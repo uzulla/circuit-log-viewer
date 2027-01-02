@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
+const zlib = require('zlib');
 const Lap = require('./public/lap.js');
 const Circuits = require('./public/circuits.js');
 
@@ -15,7 +16,7 @@ for (const c of Circuits.list) {
   for (const p of [c.gate, ...c.sectors]) assert(p && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180, `${c.id}: 緯度経度が不正`);
 }
 
-const lines = fs.readFileSync(path.join(__dirname, 'public', 'demo.csv'), 'utf8').split('\n').filter((l) => l && l[0] !== '#');
+const lines = zlib.gunzipSync(fs.readFileSync(path.join(__dirname, 'public', 'demo.csv.gz'))).toString('utf8').split('\n').filter((l) => l && l[0] !== '#');
 const H = lines[0].split(','), col = (n) => H.indexOf(n);
 const rows = lines.slice(1).map((l) => l.split(','));
 const num = (n) => Float64Array.from(rows, (r) => +r[col(n)]);

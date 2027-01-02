@@ -13,8 +13,11 @@ const publicDir = path.join(__dirname, 'public');
 
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.png': 'image/png', '.csv': 'text/csv; charset=utf-8',
+  '.png': 'image/png', '.csv': 'text/csv; charset=utf-8', '.gz': 'application/gzip',
 };
+
+// ログとして出すファイル: CSV と、gzip で圧縮した CSV
+const isLog = (name) => /\.csv(\.gz)?$/i.test(name);
 
 function send(res, code, body, type = 'text/plain; charset=utf-8') {
   res.writeHead(code, { 'Content-Type': type });
@@ -42,7 +45,7 @@ const server = http.createServer((req, res) => {
     const files = [];
     let names = [];
     try { names = fs.readdirSync(logDir); } catch (e) { /* ディレクトリがなければ空 */ }
-    for (const f of names.filter((n) => n.toLowerCase().endsWith('.csv')).sort()) {
+    for (const f of names.filter(isLog).sort()) {
       try {
         const st = fs.statSync(path.join(logDir, f));
         if (st.isFile()) files.push({ name: f, size: st.size });
@@ -54,10 +57,10 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/file') {
     const name = path.basename(url.searchParams.get('name') || '');
     const p = path.join(logDir, name);
-    if (!name.toLowerCase().endsWith('.csv')) return send(res, 404, 'not found');
+    if (!isLog(name)) return send(res, 404, 'not found');
     try {
       if (!fs.statSync(p).isFile()) return send(res, 404, 'not found');
-      return send(res, 200, fs.readFileSync(p), 'text/csv; charset=utf-8');
+      return send(res, 200, fs.readFileSync(p), types[path.extname(p).toLowerCase()]); // .csv.gz は圧縮のまま送り、ブラウザー側で展開する
     } catch (e) {
       return send(res, 404, 'not found');
     }
