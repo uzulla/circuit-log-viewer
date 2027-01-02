@@ -86,7 +86,7 @@
 <body>
 <header>
   <h1>LOGGER VIEWER</h1>
-  <select id="files" title="用意されているログ(ローカルで起動したときは logs/ の CSV)とデモ"></select>
+  <select id="files" hidden title="logs/ の CSV(ローカルで起動したときだけ出ます)"></select>
   <input type="file" id="pick" accept=".csv,text/csv" title="手元の CSV を開く(ブラウザーの中だけで読み、どこにも送りません)">
   <span class="opts">
     <label title="地図タイルの濃さ。下げると、描いた線が見やすくなります">地図の濃さ <input type="range" id="dim" min="10" max="100" step="5" value="55" style="width:90px;vertical-align:middle"></label>

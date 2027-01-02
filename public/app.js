@@ -1567,7 +1567,8 @@ document.addEventListener('keydown', (e) => {
 map.on('dragstart', () => { $('follow').checked = false; });
 
 // ---- 読み込み ----
-function load(text, name) {
+const DEMO_NOTE = 'デモ(合成データ)を表示中。CSV を「ファイルを選択」で選ぶか、この画面にドロップしてください(ブラウザーの中だけで読み、どこにも送りません) /';
+function load(text, name, demo) {
   loadSeq++; // 保留中のサーバー読み込みを無効にする
   try {
     setPlaying(false);
@@ -1581,7 +1582,7 @@ function load(text, name) {
     return;
   }
   const skipped = D.n - D.nvalid;
-  $('meta').textContent = `${name}  ${D.n} 行 / ${fmtT(D.duration)} / 最高 ${Math.round(D.vmax)} km/h / ${fmtKm(D.distance)}` + (skipped ? ` / 位置なし ${skipped} 行` : '');
+  $('meta').textContent = `${demo ? DEMO_NOTE : name}  ${D.n} 行 / ${fmtT(D.duration)} / 最高 ${Math.round(D.vmax)} km/h / ${fmtKm(D.distance)}` + (skipped ? ` / 位置なし ${skipped} 行` : '');
   if (!D.hasG) $('notice').textContent = '静止区間が無いため、G は表示しません';
   else if (!D.hasAxes) $('notice').textContent = '直進での加減速が足りないため、前後 / 左右には分けません(合成 G のみ)';
   const hn = !D.hdg ? `車体の向き・スリップアングルは出せません: ${D.hdgWhy}`
@@ -1614,7 +1615,6 @@ function loadFailed(err) {
 // プルダウンに出すログは {name, size, url} の一覧(catalog)。name は表示と、計測ライン・セクターの保存のキーに使う。
 // 中身は url から CSV のテキストで取る。取得元を増やすとき(クラウドに保存したログなど)は listLogs に足す。
 //  - /api/files: ローカルの server.js が logs/ の一覧を返す。静的ホスティング(Cloudflare)には無いので、その場合は空
-//  - /demo.csv: 合成データ。どこで開いても選べる
 // ドロップ / 「ファイルを選択」で開いた CSV は、ここを通らずブラウザーの中だけで読む(loadFile)
 const catalog = new Map(); // name → {name, size, url}
 async function listLogs() {
@@ -1624,25 +1624,28 @@ async function listLogs() {
     if (r.ok && /json/.test(r.headers.get('content-type') || '')) {
       for (const f of await r.json()) items.push({ name: f.name, size: f.size, url: '/api/file?name=' + encodeURIComponent(f.name) });
     }
-  } catch (e) { /* 一覧が無い(静的ホスティング)。ドロップとデモだけで使う */ }
+  } catch (e) { /* 一覧が無い(静的ホスティング)。ドロップだけで使う */ }
   return items;
 }
-const DEMO = { name: 'demo.csv', label: 'デモ(合成データ)', url: '/demo.csv' };
-async function loadServer(name) {
+async function loadUrl(url, name, demo) {
   const seq = ++loadSeq;
-  const item = catalog.get(name);
-  if (!item) { loadFailed(); return; }
   try {
-    const r = await fetch(item.url);
+    const r = await fetch(url);
     if (seq !== loadSeq) return;
     if (!r.ok) { loadFailed(); return; }
     const text = await r.text();
     if (seq !== loadSeq) return;
-    load(text, name);
+    load(text, name, demo);
   } catch (e) {
     if (seq === loadSeq) loadFailed(e);
   }
 }
+function loadServer(name) {
+  const item = catalog.get(name);
+  if (item) loadUrl(item.url, name); else loadFailed();
+}
+// 開くログがまだ無いとき(一覧が空 = 静的ホスティングなど)は、画面が空にならないよう合成データのデモを出しておく
+const loadDemo = () => loadUrl('/demo.csv', 'demo.csv', true);
 $('files').onchange = (e) => e.target.value && loadServer(e.target.value);
 // await 中に別のファイルが選ばれたら、遅れて解決した古い方は捨てる
 async function loadFile(f) {
@@ -1699,19 +1702,17 @@ addEventListener('drop', async (e) => {
 });
 
 (async function init() {
-  const seq = loadSeq; // 一覧を待つ間にユーザーが別のファイルを選んだら、自動選択はしない
+  const seq = loadSeq; // 一覧を待つ間にユーザーが別のファイルを選んだら、自動では何も開かない
   layoutChart();
   const files = await listLogs();
   for (const f of files) catalog.set(f.name, f);
-  if (!catalog.has(DEMO.name)) catalog.set(DEMO.name, DEMO);
   const sel = $('files');
-  const keep = sel.value;
-  sel.replaceChildren(new Option(files.length ? 'ログを選ぶ…' : 'サンプルを開く…', ''),
-    ...[...catalog.values()].map((f) => new Option(f.label || `${f.name} (${(f.size / 1024).toFixed(0)} KB)`, f.name)));
-  sel.value = keep;
-  // 実走ログ(最も大きい CSV)があれば最初に開く。無ければ何も開かず、ドロップを待つ(デモはプルダウンから)
+  sel.replaceChildren(new Option('ログを選ぶ…', ''), ...files.map((f) => new Option(`${f.name} (${(f.size / 1024).toFixed(0)} KB)`, f.name)));
+  sel.hidden = !files.length; // 一覧が無い(静的ホスティング)ときはプルダウンごと出さない
+  if (seq !== loadSeq) return;
+  // 実走ログ(最も大きい CSV)があれば最初に開く。無ければデモ
   const pick = files.slice().sort((a, b) => b.size - a.size)[0];
-  if (pick && seq === loadSeq) { sel.value = pick.name; loadServer(pick.name); }
+  if (pick) { sel.value = pick.name; loadServer(pick.name); } else loadDemo();
 })();
 
 $('circuit').onchange = (e) => {
