@@ -1230,8 +1230,6 @@ function refIndexAt(t) {
   const tr = refTimeAt(t);
   return isFinite(tr) && tr <= bLap().end ? Math.max(0, upperBound(BD().t, tr) - 1) : -1;
 }
-// B のラップがゴールした(並べた位置が B のラップの終わりに着いた)か。再生はここでも止める
-const bGoal = (t) => { const tr = refTimeAt(t); return isFinite(tr) && tr >= bLap().end; };
 
 // 車体の箱を、地図の縮尺で実車くらいの大きさ(長さ 4.5 m、幅 1.8 m)にする。小さくなりすぎるときは見える大きさで止める。
 // 車体の向きの線は、箱の先から一定の長さだけ伸ばす
@@ -1682,8 +1680,7 @@ function frame(now) {
   // 戻る向きには進めない。止めるのは進んでいる向きの端に着いた時だけ(再生を先頭から始めた直後に止まらないように)
   T += Math.max(0, (now - lastFrame) / 1000) * +$('rate').value * playDir;
   lastFrame = now;
-  if (playDir > 0 && T >= V.t1) { T = V.t1; setPlaying(false); } // A がゴール(サーキットモードでは、選んだラップの終わり)
-  else if (playDir > 0 && bGoal(T)) { T = Math.max(V.t0, T - (refTimeAt(T) - bLap().end)); setPlaying(false); } // B が先にゴール: その瞬間まで戻して止める
+  if (playDir > 0 && T >= V.t1) { T = V.t1; setPlaying(false); } // A がゴール(サーキットモードでは、選んだラップの終わり)。B が先にゴールしても止めない(B のコマは消える)
   if (playDir < 0 && T <= V.t0) { T = V.t0; setPlaying(false); }
   show(T);
   if (playing) rafId = requestAnimationFrame(frame);
@@ -1691,7 +1688,7 @@ function frame(now) {
 // dir: 1 = 再生、-1 = 逆再生(省略時は今の向き)。端にいるときは反対の端から始める
 function setPlaying(p, dir = playDir) {
   playDir = dir;
-  if (p && D && playDir > 0 && (T >= V.t1 || bGoal(T))) T = V.t0; // A か B がゴールして止まっていたら、頭から
+  if (p && D && playDir > 0 && T >= V.t1) T = V.t0;
   if (p && D && playDir < 0 && T <= V.t0) T = V.t1;
   playing = p && !!D;
   $('play').textContent = playing && playDir > 0 ? '❚❚' : '▶';

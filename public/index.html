@@ -127,7 +127,7 @@
   <button id="optsbtn" type="button" aria-expanded="true" aria-controls="opts" title="地図の濃さなどの設定を出す / たたむ">設定</button>
   <span class="opts" id="opts">
     <label title="地図タイルの濃さ。下げると、描いた線が見やすくなります">地図の濃さ <input type="range" id="dim" min="10" max="100" step="5" value="55" style="width:90px;vertical-align:middle"></label>
-    <label class="tog" title="A で選んだラップだけを表示します(再生・シーク・グラフは、計測ラインから計測ラインまで)。再生は A か B がゴールすると止まります。ラップの外(インラップ / アウトラップ)は、外すと見られます"><input type="checkbox" id="circuit" checked><span>サーキットモード</span></label>
+    <label class="tog" title="A で選んだラップだけを表示します(再生・シーク・グラフは、計測ラインから計測ラインまで)。再生は A がゴールすると止まります。ラップの外(インラップ / アウトラップ)は、外すと見られます"><input type="checkbox" id="circuit" checked><span>サーキットモード</span></label>
     <label class="tog" title="サーキットモードで、B との比較のゼロ点。入れると、計測ラインに加えてセクターの区切りを通るたびに、B のコマ(青)を並べ直し、グラフの Δ と「B との差」も 0 に戻します(セクターごとの差が見える)。外すと、計測ライン(ラップの頭)でだけそろえ、ラップ全体での差がそのまま出ます"><input type="checkbox" id="bysector" checked><span>B との比較をセクターごとに 0 に戻す</span></label>
     <label class="tog" title="加速度とジャイロが静かで、GPS の速度もほぼ 0 の区間を「停止」と判定し、その間の GPS の位置のふらつき(ドリフト)を一点に固定、速度を 0 にします。外すと GPS の生の値のままです"><input type="checkbox" id="still" checked><span>GPS ドリフトを加速度・ジャイロで抑制</span></label>
     <label>途切れの補完 <select id="gapmode" title="GPS が 1 秒より長く途切れた区間の距離と道筋の出し方"><option value="inertial" selected>慣性(加速度+ジャイロ)</option><option value="line">直線</option></select></label>
