@@ -816,7 +816,7 @@ function speedColor(v, vmax) {
 }
 
 // 軌跡の細かさ(Hz)。25Hz のまま全点を描くと長いログで重いので、既定は 2Hz
-let trackHz = 2;
+let trackHz = 25;
 const BINS = 24; // 速度の色段階。同じ段階が続く区間は 1 本の線にまとめる
 
 function drawPath() {
@@ -1623,6 +1623,7 @@ function loadFailed(err) {
   if (err) console.error(err);
   $('notice').textContent = '読み込めませんでした' + (err ? `(${err.message})` : '');
   $('files').value = D ? D.name : '';
+  if (D && !$('files').value) $('files').value = D.name + '.gz'; // 一覧の名前が .csv.gz のログ
 }
 // ---- ログの取得元 ----
 // プルダウンに出すログは {name, size, url} の一覧(catalog)。name は表示と、計測ライン・セクターの保存のキーに使う。
@@ -1640,15 +1641,25 @@ async function listLogs() {
   } catch (e) { /* 一覧が無い(静的ホスティング)。ドロップだけで使う */ }
   return items;
 }
+// gzip で圧縮した CSV(.csv.gz)は展開してから読む。名前ではなく中身の先頭 2 バイト(1f 8b)で見分ける
+// (サーバーが Content-Encoding: gzip で送ってきた分は、ブラウザーが先に展開しているので、そのまま読める)
+async function readCsvText(blob) {
+  const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+  if (head[0] !== 0x1f || head[1] !== 0x8b) return blob.text();
+  if (typeof DecompressionStream === 'undefined') throw new Error('このブラウザーは gzip の展開に対応していません');
+  return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+// 計測ライン・セクターの保存のキーには、圧縮の有無で変わらない名前を使う(log.csv.gz → log.csv)
+const csvName = (name) => name.replace(/\.gz$/i, '');
 async function loadUrl(url, name, demo) {
   const seq = ++loadSeq;
   try {
     const r = await fetch(url);
     if (seq !== loadSeq) return;
     if (!r.ok) { loadFailed(); return; }
-    const text = await r.text();
+    const text = await readCsvText(await r.blob());
     if (seq !== loadSeq) return;
-    load(text, name, demo);
+    load(text, csvName(name), demo);
   } catch (e) {
     if (seq === loadSeq) loadFailed(e);
   }
@@ -1658,14 +1669,14 @@ function loadServer(name) {
   if (item) loadUrl(item.url, name); else loadFailed();
 }
 // 開くログがまだ無いとき(一覧が空 = 静的ホスティングなど)は、画面が空にならないよう合成データのデモを出しておく
-const loadDemo = () => loadUrl('/demo.csv', 'demo.csv', true);
+const loadDemo = () => loadUrl('/demo.csv.gz', 'demo.csv.gz', true);
 $('files').onchange = (e) => e.target.value && loadServer(e.target.value);
 // await 中に別のファイルが選ばれたら、遅れて解決した古い方は捨てる
 async function loadFile(f) {
   const seq = ++loadSeq;
   let text;
-  try { text = await f.text(); } catch (e) { if (seq === loadSeq) loadFailed(); return; }
-  if (seq === loadSeq) { $('files').value = ''; load(text, f.name); } // 選択欄を空に戻す(表示中のログと食い違わせない。同じ項目も選び直せる)
+  try { text = await readCsvText(f); } catch (e) { if (seq === loadSeq) loadFailed(e); return; }
+  if (seq === loadSeq) { $('files').value = ''; load(text, csvName(f.name)); } // 選択欄を空に戻す(表示中のログと食い違わせない。同じ項目も選び直せる)
 }
 $('pick').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); };
 function updateGapInfo() {
