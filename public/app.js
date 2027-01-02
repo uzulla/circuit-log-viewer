@@ -816,7 +816,7 @@ function speedColor(v, vmax) {
 }
 
 // 軌跡の細かさ(Hz)。25Hz のまま全点を描くと長いログで重いので、既定は 2Hz
-let trackHz = 2;
+let trackHz = 25;
 const BINS = 24; // 速度の色段階。同じ段階が続く区間は 1 本の線にまとめる
 
 function drawPath() {
