@@ -40,7 +40,7 @@
   #transport button:disabled { opacity: .35; cursor: default; }
   #seek { flex: 1; accent-color: var(--accent); }
   #pos { font-variant-numeric: tabular-nums; color: var(--dim); min-width: 120px; text-align: right; }
-  #chart { width: 100%; height: 220px; display: block; cursor: pointer; }
+  #chart { width: 100%; height: 220px; display: block; cursor: pointer; touch-action: none; }
   #cscroll { position: relative; height: 10px; margin: 4px 8px 0 40px; background: #141b33; border-radius: 5px; cursor: pointer; }
   #cthumb { position: absolute; top: 0; bottom: 0; background: #4a5a8a; border-radius: 5px; cursor: grab; touch-action: none; }
   #cthumb:hover { background: var(--accent); }
@@ -152,7 +152,7 @@
     <span id="pos">0:00 / 0:00</span>
     <button id="zout" title="グラフを縮小(ホイールでも可)">−</button><button id="zin" title="グラフを拡大(ホイール / ピンチでも可。Shift+ホイールで左右移動)">＋</button><button id="zall" title="グラフを全体表示">全体</button>
   </div>
-  <canvas id="chart" title="クリック / ドラッグ = シーク、右ドラッグ = 左右に移動、ホイール = 拡大 / 縮小"></canvas>
+  <canvas id="chart" title="クリック / ドラッグ = シーク、右ドラッグ = 左右に移動、ホイール = 拡大 / 縮小。タッチ: 指 1 本 = シーク、2 本でつまむ = 拡大 / 縮小、2 本で左右 = 移動"></canvas>
   <div id="cscroll"><i id="cthumb"></i></div>
 </footer>
 <div id="drop">CSV をドロップ</div>

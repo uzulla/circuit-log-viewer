@@ -1445,18 +1445,55 @@ function followChart(t) {
 let dragging = false, panning = null;
 cv.addEventListener('pointerdown', (e) => {
   cv.setPointerCapture(e.pointerId);
+// 指 2 本(タッチ): つまむ = 拡大 / 縮小、2 本のまま左右に動かす = 左右に移動。指の下の時刻がずれないように範囲を決める
+const touches = new Map(); // pointerId -> { x, y }
+let pinch = null, touchT0 = null; // touchT0: 1 本目の指でシークする前の時刻(2 本目が来たら戻す)
+function pinchState() {
+  const [a, b] = [...touches.values()];
+  const rect = cv.getBoundingClientRect(), { padL, padR, w } = chartGeom;
+  const f = Math.min(1, Math.max(0, ((a.x + b.x) / 2 - rect.left - padL) / (w - padL - padR)));
+  return { d: Math.max(24, Math.hypot(a.x - b.x, a.y - b.y)), f };
+}
+function pinchMove() {
+  const { d, f } = pinchState(), full = V.t1 - V.t0;
+  const ns = Math.min(full, Math.max(Math.min(5, full), pinch.span * pinch.d / d));
+  if (ns >= full - 1e-6) CZ = null;
+  else { const t0 = Math.min(V.t1 - ns, Math.max(V.t0, pinch.anchor - f * ns)); CZ = { t0, t1: t0 + ns }; }
+  layoutChart(); drawCursor(T);
+}
   if (e.button === 1 || e.button === 2) { e.preventDefault(); panning = { x: e.clientX }; return; }
   dragging = true; seekFromEvent(e);
+  if (e.pointerType === 'touch') {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size >= 2) {
+      dragging = false;
+      if (touches.size === 2 && D && chartGeom) {
+        if (touchT0 !== null) { setTime(touchT0); touchT0 = null; } // 1 本目で動かしたカーソルを戻す
+        const R = chartRange(), st = pinchState();
+        pinch = { d: st.d, span: R.t1 - R.t0, anchor: R.t0 + st.f * (R.t1 - R.t0) };
+      }
+      return;
+    }
+    touchT0 = T;
+  }
 });
 cv.addEventListener('pointermove', (e) => {
   if (panning && chartGeom) {
     const { padL, padR, w, R } = chartGeom;
+  if (touches.has(e.pointerId)) {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size >= 2) { if (pinch && touches.size === 2) pinchMove(); return; }
+  }
     panChart(-(e.clientX - panning.x) / (w - padL - padR) * (R.t1 - R.t0));
     panning.x = e.clientX;
   } else if (dragging) seekFromEvent(e);
 });
 // 操作が中断されたとき(pointercancel)も終わらせる。残すと、ボタンを押していないのにシークや移動が続く
-for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, () => { dragging = false; panning = null; });
+for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, (e) => {
+  dragging = false; panning = null;
+  touches.delete(e.pointerId); pinch = null; // 指が 1 本残っても、離すまでシークはしない
+  if (!touches.size) touchT0 = null;
+});
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // スクロールバー: つまみ = グラフに見えている範囲。つまみのドラッグで移動、溝のクリックで 1 画面ずつ移動
