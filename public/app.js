@@ -707,12 +707,17 @@ function ensureDelta() {
 // 戻り値は、区切りを通った時刻 t と、その時点の差 v の並び(時刻順)。「B をセクターごとに並べ直す」を外しているか、区切りが無ければ空
 function deltaBases(dl) {
   if (!D.lap || !D.lap.laps[curLap]) return [];
-  const ts = ghostBySector && D.sectors ? D.sectors.marks.map((m) => m.at[curLap]).filter((t) => isFinite(t)) : [];
-  for (const p of syncPts) ts.push(p.t); // SYNC ポイントも、区切りと同じく 0 に戻す
-  return ts.sort((a, b) => a - b).map((t) => ({ t, v: dl.arr[Math.min(D.n - 1, upperBound(D.t, t))] })).filter((x) => isFinite(x.v));
+  // セクターの区切り: 線を通った時刻は行と行の間なので、その次の行から新しいセクター(基準も次の行の差)
+  const bs = (ghostBySector && D.sectors ? D.sectors.marks.map((m) => m.at[curLap]).filter((t) => isFinite(t)) : [])
+    .map((t) => ({ t, v: dl.arr[Math.min(D.n - 1, upperBound(D.t, t))] }));
+  // SYNC ポイントも、区切りと同じく 0 に戻す。こちらは置いたときに表示していた行(その時刻以前の最後の行)からで、その行がちょうど 0 になる
+  for (const p of syncPts) { const i = Math.max(0, upperBound(D.t, p.t) - 1); bs.push({ t: D.t[i], v: dl.arr[i], from: true }); }
+  return bs.filter((x) => isFinite(x.v)).sort((a, b) => a.t - b.t);
 }
 // 行 i が入っているセクターの番号(0 = 最初の区切りの手前)と、そのセクターの中での差
-function deltaSeg(bases, i) { let k = 0; while (k < bases.length && D.t[i] > bases[k].t) k++; return k; }
+function deltaSeg(bases, i) { let k = 0; while (k < bases.length && (bases[k].from ? D.t[i] >= bases[k].t : D.t[i] > bases[k].t)) k++; return k; }
+// 差を読む行。ラップの頭は行と行の間なので、その時刻以前の行は前のラップの行(前のラップの差が入っている)。そのときは次の行を読む
+const deltaRow = (i) => (D.t[i] <= V.c0 && i + 1 < D.n ? i + 1 : i);
 const deltaIn = (dl, bases, i, k = deltaSeg(bases, i)) => dl.arr[i] - (k ? bases[k - 1].v : 0);
 // SYNC ポイント: B のコマを A のコマと同じ場所にそろえ直す場所(セクターの区切りを、好きな場所に足すのと同じ)。いくつでも置ける。
 // { t: A のログの時刻, r: そのとき A と同じ地点にいる B のログの時刻 } を時刻の順に。A / B のラップを選び直すと全部消える
@@ -736,20 +741,29 @@ function syncTimeB(ov, i) {
   const xy = (j) => [(b.lon[j] - lon0) * kx, (b.lat[j] - lat0) * ky]; // A のコマを原点にした m
   // 探す範囲の、位置が記録された行(posIdx が自分自身の行)を順に
   const j0 = upperBound(b.t, sel.start), j1 = upperBound(b.t, sel.end);
-  let lo = guess, hi = guess;
-  while (lo > j0 && b.cum[guess] - b.cum[lo] < SYNC_SEARCH_M) lo--;
-  while (hi < j1 - 1 && b.cum[hi] - b.cum[guess] < SYNC_SEARCH_M) hi++;
-  let best = Infinity, bestT = b.t[guess], prev = -1, pp = null;
-  for (let j = lo; j <= hi; j++) {
-    if (b.posIdx[j] !== j) continue;
-    const q = xy(j);
-    if (prev >= 0) { // 線分 prev → j の上で、原点にいちばん近い点
-      const dx = q[0] - pp[0], dy = q[1] - pp[1], len2 = dx * dx + dy * dy;
-      const u = len2 > 0 ? Math.max(0, Math.min(1, -(pp[0] * dx + pp[1] * dy) / len2)) : 0;
-      const ex = pp[0] + dx * u, ey = pp[1] + dy * u, d2 = ex * ex + ey * ey;
-      if (d2 < best) { best = d2; bestT = b.t[prev] + (b.t[j] - b.t[prev]) * u; }
-    } else { const d2 = q[0] * q[0] + q[1] * q[1]; if (d2 < best) { best = d2; bestT = b.t[j]; } }
-    prev = j; pp = q;
+  // まず前後 SYNC_SEARCH_M。いちばん近い点が範囲の端なら、その先にもっと近い点があるかもしれないので、端でなくなるまでそちらへ広げる
+  // (コースアウトや迂回で、距離の割合の当たりが大きく外れたとき。最初からラップ全体を探すと、ヘアピンや並走する区間の別の場所に合うことがある)
+  let lo = guess, hi = guess, loLim = SYNC_SEARCH_M, hiLim = SYNC_SEARCH_M, bestT = b.t[guess];
+  for (;;) {
+    while (lo > j0 && b.cum[guess] - b.cum[lo] < loLim) lo--;
+    while (hi < j1 - 1 && b.cum[hi] - b.cum[guess] < hiLim) hi++;
+    let best = Infinity, bestJ = -1, first = -1, last = -1, prev = -1, pp = null;
+    for (let j = lo; j <= hi; j++) {
+      if (b.posIdx[j] !== j) continue;
+      if (first < 0) first = j;
+      last = j;
+      const q = xy(j);
+      if (prev >= 0) { // 線分 prev → j の上で、原点にいちばん近い点
+        const dx = q[0] - pp[0], dy = q[1] - pp[1], len2 = dx * dx + dy * dy;
+        const u = len2 > 0 ? Math.max(0, Math.min(1, -(pp[0] * dx + pp[1] * dy) / len2)) : 0;
+        const ex = pp[0] + dx * u, ey = pp[1] + dy * u, d2 = ex * ex + ey * ey;
+        if (d2 < best) { best = d2; bestT = b.t[prev] + (b.t[j] - b.t[prev]) * u; bestJ = u < 0.5 ? prev : j; }
+      } else { const d2 = q[0] * q[0] + q[1] * q[1]; if (d2 < best) { best = d2; bestT = b.t[j]; bestJ = j; } }
+      prev = j; pp = q;
+    }
+    if (bestJ >= 0 && bestJ === first && lo > j0) loLim += SYNC_SEARCH_M;
+    else if (bestJ >= 0 && bestJ === last && hi < j1 - 1) hiLim += SYNC_SEARCH_M;
+    else break;
   }
   return bestT;
 }
@@ -1366,7 +1380,8 @@ function show(T) {
   // B との差: セクターごとに 0 に戻す設定で区切りがあれば「このセクターの中での差 / ラップの頭からの差」、無ければラップの頭からの差
   const fd = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(3)} s`;
   const bases = dl ? deltaBases(dl) : [];
-  $('delta').textContent = dl && isFinite(dl.arr[i]) ? (bases.length ? `${fd(deltaIn(dl, bases, i))} (周 ${fd(dl.arr[i])})` : fd(dl.arr[i])) : '--';
+  const di = dl ? deltaRow(i) : i;
+  $('delta').textContent = dl && isFinite(dl.arr[di]) ? (bases.length ? `${fd(deltaIn(dl, bases, di))} (周 ${fd(dl.arr[di])})` : fd(dl.arr[di])) : '--';
   $('fblr').textContent = isFinite(D.fb[i]) ? `${signed(D.fb[i])} / ${signed(D.lr[i])} G` : '--';
   drawBall(i);
   $('gbar').style.width = D.hasG && Number.isFinite(D.dynG[i]) ? Math.min(100, D.dynG[i] / Math.max(1.5, D.gmax) * 100) + '%' : '0';
@@ -1676,12 +1691,13 @@ function layoutChart() {
       c.stroke();
       // いちばん上に、セクターの名前(Sector 1 = 計測ラインから最初の区切りまで)。区切りの右に書き、頭が左に切れていれば左端に
       const lap = D.lap.laps[curLap];
-      const starts = [lap.start, ...D.sectors.marks.map((m) => m.at[curLap]).filter((t) => isFinite(t) && t > lap.start && t < lap.end).sort((a, b) => a - b)];
+      // 番号はラップ表の S1, S2… と同じ(区切り k の先が Sector k + 2)。このラップで通らなかった区切りがあっても、番号は詰めない
+      const starts = [{ t: lap.start, no: 1 }, ...D.sectors.marks.map((m, k) => ({ t: m.at[curLap], no: k + 2 })).filter((x) => isFinite(x.t) && x.t > lap.start && x.t < lap.end).sort((a, b) => a.t - b.t)];
       c.font = '10px sans-serif'; c.fillStyle = 'rgba(255,212,0,.9)';
-      starts.forEach((t, n) => {
-        const end = n + 1 < starts.length ? starts[n + 1] : lap.end;
+      starts.forEach(({ t, no }, n) => {
+        const end = n + 1 < starts.length ? starts[n + 1].t : lap.end;
         if (end <= R.t0 || t >= R.t1) return;
-        const text = `Sector ${n + 1}`, x = Math.max(padL, xOf(t)) + 4;
+        const text = `Sector ${no}`, x = Math.max(padL, xOf(t)) + 4;
         if (x + c.measureText(text).width < Math.min(w - padR, xOf(end))) c.fillText(text, x, 10); // 入らないほど狭ければ書かない
       });
     }
@@ -1778,7 +1794,7 @@ function chipValues(k, i, j) {
   if (k === 'f') return two(D.fb[i], j >= 0 && b.hasAxes ? b.fb[j] : NaN, (v) => sg(v, 2, ' G'));
   if (k === 'l') return two(D.lr[i], j >= 0 && b.hasAxes ? b.lr[j] : NaN, (v) => sg(v, 2, ' G'));
   if (k === 'b') return two(D.hdg ? D.hdg.slip[i] : NaN, j >= 0 && b.hdg ? b.hdg.slip[j] : NaN, (v) => `${v >= 0 ? '右' : '左'} ${Math.abs(v).toFixed(1)}°`);
-  if (k === 'd') { const dl = ensureDelta(); const v = dl ? deltaIn(dl, deltaBases(dl), i) : NaN; return [isFinite(v) ? sg(v, 3, ' s') : null, null, '#dfe6ff']; }
+  if (k === 'd') { const dl = ensureDelta(); const v = dl ? deltaIn(dl, deltaBases(dl), deltaRow(i)) : NaN; return [isFinite(v) ? sg(v, 3, ' s') : null, null, '#dfe6ff']; }
   return [null, null];
 }
 function drawChips(x, dpr) {
