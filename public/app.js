@@ -6,11 +6,12 @@ const $ = (id) => document.getElementById(id);
 // ---- 地図 ----
 const map = L.map('map', { zoomControl: true, preferCanvas: true, maxZoom: 22 }).setView([35.68, 139.76], 5);
 // maxNativeZoom を超えた分は、最大ズームのタイルを引き伸ばして拡大する(サーキットの細部を大きく見るため)
+// Esri は日本ではズーム 19 以上の写真が無く、「Map data not yet available」の画像を 200 で返してくるので、18 で止めて引き伸ばす
 const GSI = '<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a>';
 const baseLayers = {
   '地理院 標準地図': L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', { maxZoom: 22, maxNativeZoom: 18, attribution: GSI }),
   '地理院 空中写真': L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', { maxZoom: 22, maxNativeZoom: 18, attribution: GSI }),
-  'Esri 衛星写真': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 22, maxNativeZoom: 19, attribution: 'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community' }),
+  'Esri 衛星写真': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 22, maxNativeZoom: 18, attribution: 'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community' }),
 };
 let baseName = '地理院 標準地図';
 try { const v = localStorage.getItem('baseLayer'); if (v && baseLayers[v]) baseName = v; } catch (e) { /* 保存できなくても動く */ }
