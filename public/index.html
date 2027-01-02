@@ -164,8 +164,8 @@
     <div class="lpside" id="sideA">
       <div class="lphead">
         <b class="ab a">A</b>
-        <button id="openA" type="button" title="手元の CSV(gzip で圧縮した .csv.gz も可)を A に開く。この枠に CSV をドロップしても開けます(ブラウザーの中だけで読み、どこにも送りません)">CSV を開く</button>
-        <input type="file" id="pickA" accept=".csv,.gz,text/csv,application/gzip" hidden>
+        <button id="openA" type="button" title="手元の CSV(gzip で圧縮した .csv.gz も可)を A に開く。この枠に CSV をドロップしても開けます。2 つ選ぶ(落とす)と、名前の順に A と B に開きます(ブラウザーの中だけで読み、どこにも送りません)">CSV を開く</button>
+        <input type="file" id="pickA" accept=".csv,.gz,text/csv,application/gzip" multiple hidden>
         <select id="filesA" hidden title="logs/ の CSV(ローカルで起動したときだけ出ます)"></select>
         <span class="fname" id="nameA"></span>
         <span class="lapsum" id="lapsumA">--</span>
@@ -176,8 +176,8 @@
     <div class="lpside" id="sideB">
       <div class="lphead">
         <b class="ab b">B</b>
-        <button id="openB" type="button" title="手元の CSV(gzip で圧縮した .csv.gz も可)を B に開く。この枠に CSV をドロップしても開けます(ブラウザーの中だけで読み、どこにも送りません)">CSV を開く</button>
-        <input type="file" id="pickB" accept=".csv,.gz,text/csv,application/gzip" hidden>
+        <button id="openB" type="button" title="手元の CSV(gzip で圧縮した .csv.gz も可)を B に開く。この枠に CSV をドロップしても開けます。2 つ選ぶ(落とす)と、名前の順に A と B に開きます(ブラウザーの中だけで読み、どこにも送りません)">CSV を開く</button>
+        <input type="file" id="pickB" accept=".csv,.gz,text/csv,application/gzip" multiple hidden>
         <select id="filesB" hidden title="logs/ の CSV(ローカルで起動したときだけ出ます)"></select>
         <button id="closeB" type="button" hidden title="B の CSV を閉じて、A と同じ CSV にする">A と同じにする</button>
         <span class="fname" id="nameB"></span>

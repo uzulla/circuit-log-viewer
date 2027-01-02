@@ -1766,7 +1766,7 @@ function askConfirm(msg) {
 }
 const askOther = (name, other) => askConfirm(`${name} は、${other} とは別のサーキットの CSV かもしれません。本当にロードしますか？`);
 // A に CSV を開く。B に別の CSV を開いてあれば、それは残す(新しい A の計測ラインで切り直す)
-async function load(text, name, demo) {
+async function load(text, name, demo, noAsk) { // noAsk: B もこのあと入れ替えるので、今の B とは比べない
   loadSeq++; // 保留中のサーバー読み込みを無効にする
   let d;
   try {
@@ -1781,7 +1781,7 @@ async function load(text, name, demo) {
     return;
   }
   // B に開いてある CSV と別のサーキットかもしれないときは、開く前に聞く(やめたら今のまま)
-  if (DB && otherCircuit(d, DB) && !(await askOther(name, `B の ${DB.name}`))) return;
+  if (!noAsk && DB && otherCircuit(d, DB) && !(await askOther(name, `B の ${DB.name}`))) return;
   setPlaying(false);
   map.closePopup(); // 前のログの地図メニュー(計測ライン・セクター)を残さない
   D = d;
@@ -1907,7 +1907,7 @@ function loadServer(name, side = 'A') {
 // 開くログがまだ無いとき(一覧が空 = 静的ホスティングなど)は、画面が空にならないよう合成データのデモを出しておく
 const loadDemo = () => loadUrl('/demo.csv.gz', 'demo.csv.gz', true);
 // await 中に別のファイルが選ばれたら、遅れて解決した古い方は捨てる
-async function loadFile(f, side = 'A') {
+async function loadFile(f, side = 'A', noAsk = false) {
   const seq = ++loadSeq;
   beginBusy(seq, `${f.name} を読み込み中…`);
   try {
@@ -1916,7 +1916,7 @@ async function loadFile(f, side = 'A') {
     try { text = await readCsvText(f); await painted(); } catch (e) { if (seq === loadSeq) loadFailed(e, side); return; }
     if (seq !== loadSeq) return;
     $('files' + side).value = ''; // 選択欄を空に戻す(表示中のログと食い違わせない。同じ項目も選び直せる)
-    if (side === 'B') await loadB(text, csvName(f.name)); else await load(text, csvName(f.name));
+    if (side === 'B') await loadB(text, csvName(f.name)); else await load(text, csvName(f.name), false, noAsk);
   } finally {
     endBusy(seq);
   }
@@ -1924,7 +1924,7 @@ async function loadFile(f, side = 'A') {
 // ラップ欄の A / B それぞれの「CSV を開く」と、ローカルの一覧
 for (const side of ['A', 'B']) {
   $('open' + side).onclick = () => $('pick' + side).click();
-  $('pick' + side).onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f, side); };
+  $('pick' + side).onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; loadFiles(files, side); };
   $('files' + side).onchange = (e) => e.target.value && loadServer(e.target.value, side);
 }
 $('closeB').onclick = closeB;
@@ -1966,6 +1966,18 @@ $('bysector').onchange = (e) => {
   ghostBySector = e.target.checked;
   try { localStorage.setItem('ghostBySector', ghostBySector ? '1' : '0'); } catch (err) { /* 無視 */ }
   if (D) show(T);
+// ファイルを開く。1 つなら side に。2 つ以上なら、どちらの欄で選んでも(落としても)、名前の順に 1 つ目を A、2 つ目を B に開く
+async function loadFiles(files, side) {
+  const list = [...files];
+  if (list.length < 2) { if (list[0]) await loadFile(list[0], side); return; }
+  list.sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }));
+  const [fa, fb] = list;
+  await loadFile(fa, 'A', true);
+  if (!D || D.name !== csvName(fa.name)) return; // A が開けなかったら、B には進まない(注意書きは A の分が出ている)
+  if (DB) closeB(); // 前の B は残さない(2 つ目を開くのをやめたら、B は A と同じ CSV)
+  await loadFile(fb, 'B');
+  if (list.length > 2) $('notice').textContent = ($('notice').textContent ? $('notice').textContent + ' / ' : '') + `開けるのは 2 つまでです(${fa.name} を A、${fb.name} を B に開きました)`;
+}
 };
 try { if (localStorage.getItem('ghostBySector') === '0') { ghostBySector = false; $('bysector').checked = false; } } catch (e) { /* 既定 */ }
 $('density').onchange = (e) => { trackHz = +e.target.value; if (D && D.nvalid) drawPath(); };
@@ -1988,8 +2000,8 @@ addEventListener('dragover', (e) => { // 枠の外では「落とせない」カ
 });
 addEventListener('drop', (e) => {
   e.preventDefault(); dragDepth = 0; markDrop(false);
-  const side = dropSide(e), f = e.dataTransfer.files[0];
-  if (f && side) loadFile(f, side);
+  const side = dropSide(e);
+  if (side) loadFiles(e.dataTransfer.files, side);
 });
 
 (async function init() {
