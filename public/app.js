@@ -884,6 +884,8 @@ function drawPath() {
   // ウィンドウの高さの 7 割まで。ただし地図が MAP_MIN より低くならない範囲
   // (ウィンドウから上のバーと下の再生・グラフを引いた残りを、地図とラップ表で分け合う)
   const maxH = () => {
+    // 幅の狭い画面はページ全体をスクロールするので、地図と分け合わない
+    if (window.matchMedia('(max-width: 800px)').matches) return Math.max(MIN, window.innerHeight * 0.7);
     const room = window.innerHeight - document.querySelector('header').offsetHeight - document.querySelector('footer').offsetHeight - MAP_MIN;
     return Math.max(MIN, Math.min(window.innerHeight * 0.7, room));
   };
@@ -1417,7 +1419,7 @@ function drawCursor(T) {
   const dpr = window.devicePixelRatio || 1;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, cv.width, cv.height);
-  if (base) ctx.drawImage(base, 0, 0);
+  if (base && base.width && base.height) ctx.drawImage(base, 0, 0); // 幅 0(まだ配置前)のキャンバスは描けない
   if (!D || !chartGeom) return;
   const { padL, padR, w, R } = chartGeom;
   if (T < R.t0 || T > R.t1) return;
@@ -1799,3 +1801,21 @@ $('dim').oninput = (e) => {
   $('dim').value = v;
   setMapDim(v);
 })();
+// ---- 上のバーの設定をたたむ(幅の狭い画面では、はじめからたたんでおく。選んだ状態はブラウザに覚えておく) ----
+(function () {
+  const btn = $('optsbtn'), head = document.querySelector('header');
+  const set = (open) => {
+    head.classList.toggle('min', !open);
+    btn.setAttribute('aria-expanded', String(open));
+    map.invalidateSize(); // バーの高さが変わると地図の高さも変わる
+  };
+  let open = !window.matchMedia('(max-width: 800px)').matches;
+  try { const v = localStorage.getItem('headerOpts'); if (v === '1' || v === '0') open = v === '1'; } catch (e) { /* 既定 */ }
+  set(open);
+  btn.onclick = () => {
+    open = !open;
+    set(open);
+    try { localStorage.setItem('headerOpts', open ? '1' : '0'); } catch (e) { /* 無視 */ }
+  };
+})();
+

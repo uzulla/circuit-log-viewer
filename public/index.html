@@ -80,7 +80,14 @@
   .mapmenu-popup .leaflet-popup-content-wrapper, .mapmenu-popup .leaflet-popup-tip { background: #141b33; color: var(--text); border: 1px solid var(--line); }
   .mapmenu-popup .leaflet-popup-content { margin: 10px; }
   .mapmenu { display: flex; flex-direction: column; gap: 6px; } .mapmenu button { white-space: nowrap; }
-  @media (max-width: 800px) { main { flex-direction: column; } #map { flex: none; height: 55vh; min-height: 260px; } aside { width: auto; border-left: 0; border-top: 1px solid var(--line); } #speed { font-size: 56px; } }
+  #optsbtn { padding: 3px 10px; }
+  #optsbtn::after { content: ' ▴'; } #optsbtn[aria-expanded=false]::after { content: ' ▾'; }
+  /* 設定をたたんだとき: 設定の並びを消し、ログの説明は 1 行に切り詰める */
+  header.min .opts { display: none; }
+  header.min #meta { flex: 1 1 100%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #pick { min-width: 0; max-width: 100%; }
+  /* 幅の狭い画面(スマホ)は 1 画面に収めず、ページ全体を縦にスクロールする(収めると地図がラップ表の下にもぐる)。並びは 地図 → 再生とグラフ → ラップ表 → 数値。ラップ表は全部の周を出し(中でスクロールさせない)、行は指で押せる高さにする */
+  @media (max-width: 800px) { html, body { height: auto; } body { min-height: 100%; } main { display: contents; } footer { order: 1; } #lappanel { order: 2; } aside { order: 3; } #lappanel { height: auto !important; } #lpresize { display: none; } #lapscroll { flex: none; overflow: auto hidden; } #lapshead, .lap { font-size: 15px; } .lap { padding: 9px 4px; } #transport { flex-wrap: wrap; } #seek { flex: 1 1 100%; order: -1; } #map { flex: none; height: 55vh; min-height: 260px; } aside { width: auto; border-left: 0; border-top: 1px solid var(--line); } #speed { font-size: 56px; } }
 </style>
 </head>
 <body>
@@ -88,7 +95,8 @@
   <h1>LOGGER VIEWER</h1>
   <select id="files" hidden title="logs/ の CSV(ローカルで起動したときだけ出ます)"></select>
   <input type="file" id="pick" accept=".csv,.gz,text/csv,application/gzip" title="手元の CSV(gzip で圧縮した .csv.gz も可)を開く(ブラウザーの中だけで読み、どこにも送りません)">
-  <span class="opts">
+  <button id="optsbtn" type="button" aria-expanded="true" aria-controls="opts" title="地図の濃さなどの設定を出す / たたむ">設定</button>
+  <span class="opts" id="opts">
     <label title="地図タイルの濃さ。下げると、描いた線が見やすくなります">地図の濃さ <input type="range" id="dim" min="10" max="100" step="5" value="55" style="width:90px;vertical-align:middle"></label>
     <label title="検知した周回の範囲だけを表示します。前後5分は測定ミス確認のためグレーで残します(インラップ / アウトラップはその外)"><input type="checkbox" id="circuit" checked> サーキットモード</label>
     <label title="加速度とジャイロが静かで、GPS の速度もほぼ 0 の区間を「停止」と判定し、その間の GPS の位置のふらつき(ドリフト)を一点に固定、速度を 0 にします。外すと GPS の生の値のままです"><input type="checkbox" id="still" checked> GPS ドリフトを加速度・ジャイロで抑制</label>
