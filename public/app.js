@@ -622,14 +622,12 @@ function lapStats(r) {
 }
 
 // ---- サーキットモード ----
-// 検知した周回の範囲(core)だけを見る。前後 CIRCUIT_MARGIN 秒は、測定ミスの確認用にグレーで残す。インラップ / アウトラップはその外側
-const CIRCUIT_MARGIN = 300;
+// A で選んだラップ(curLap)だけを見る: 再生・シーク・グラフの範囲は、そのラップの計測ラインから計測ラインまで。
+// ラップの外(インラップ / アウトラップなど)は、サーキットモードを外すと見られる
 let circuitOn = true;
 function viewRange(d) {
-  if (circuitOn && d.lap && d.lap.laps.length) {
-    const c0 = d.lap.laps[0].start, c1 = d.lap.laps[d.lap.laps.length - 1].end;
-    return { t0: Math.max(0, c0 - CIRCUIT_MARGIN), t1: Math.min(d.duration, c1 + CIRCUIT_MARGIN), c0, c1 };
-  }
+  const l = circuitOn && d.lap ? d.lap.laps[curLap] : null;
+  if (l) return { t0: l.start, t1: l.end, c0: l.start, c1: l.end };
   return { t0: 0, t1: d.duration, c0: 0, c1: d.duration };
 }
 let V = { t0: 0, t1: 0, c0: 0, c1: 0 };
@@ -723,7 +721,30 @@ function lapIndexAt(t) {
   for (let k = 0; k < laps.length; k++) if (t >= laps[k].start && t < laps[k].end) return k;
   return -1;
 }
+// 時刻 t のラップ。どのラップにも入っていなければ、そのあと最初に始まるラップ(無ければ最後のラップ)
+function lapNear(t) {
+  if (!D || !D.lap || !D.lap.laps.length) return -1;
+  const laps = D.lap.laps, k = lapIndexAt(t);
+  if (k >= 0) return k;
+  const next = laps.findIndex((l) => l.start >= t);
+  return next >= 0 ? next : laps.length - 1;
+}
+// A で選んでいるラップ(サーキットモードで周回があるとき。それ以外は -1)。再生位置から決めるのではなく、選んだものを持つ
+// (ラップの終わり = 次のラップの始まりの時刻で止まっても、選んだラップのまま)
 let curLap = -1;
+// A のラップを選ぶ: 表示範囲をそのラップにして、頭(t を渡せばその時刻)へ
+function selectLapA(k, t) {
+  if (!D || !D.lap || !D.lap.laps[k]) return;
+  if (!circuitOn) { setTime(t === undefined ? D.lap.laps[k].start : t); return; } // サーキットモードでなければ、頭へ移るだけ
+  curLap = k;
+  updateView();
+  CZ = null;
+  T = t === undefined ? V.t0 : Math.min(V.t1, Math.max(V.t0, t));
+  updateLapRows();
+  drawLaps();
+  layoutChart();
+  show(T);
+}
 const lapRenderer = L.canvas({ padding: 0.5 }); // 描き直すたびにキャンバスが増えないよう共有する
 function paintLap(d, l, opts) {
   const i0 = upperBound(d.t, l.start), i1 = upperBound(d.t, l.end);
@@ -785,13 +806,6 @@ function setSelLap(k) {
   layoutChart();
   show(T);
 }
-// 再生位置が別のラップに入ったら、A のラップを描き直す(グラフに重ねた B も、新しいラップの区間に付け替える)
-function syncCurLap(t) {
-  if (!circuitOn || !D || !D.lap) return;
-  const k = lapIndexAt(t);
-  if (k !== curLap) { curLap = k; updateLapRows(); drawLaps(); if (bLap()) layoutChart(); }
-}
-
 const fmtLap = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(3).padStart(6, '0')}`;
 // ラップ表を片側ぶん作る。side = 'A' / 'B'、d = その側のログ
 function renderLaps(side, d) {
@@ -821,8 +835,8 @@ function renderLaps(side, d) {
     row.title = side === 'A' ? 'タップ / Enter: A のラップに選ぶ(このラップの頭へ)' : 'タップ / Enter: B のラップに選ぶ(もう一度で外す)';
     row.tabIndex = 0; // キーボードでも選べるようにする
     row.setAttribute('role', 'button');
-    // A のラップ = 再生位置のあるラップなので、選ぶ = そのラップの頭へ行く。B は選ぶだけ
-    const pick = () => (side === 'A' ? setTime(l.start) : setSelLap(i));
+    // A は選ぶとそのラップの頭へ行く(再生・グラフの範囲もそのラップになる)。B は選ぶだけ
+    const pick = () => (side === 'A' ? selectLapA(i) : setSelLap(i));
     row.onclick = pick;
     row.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); pick(); } };
     box.appendChild(row);
@@ -831,7 +845,7 @@ function renderLaps(side, d) {
 function updateLapInfo() {
   renderLaps('A', D);
   renderLaps('B', BD());
-  $('nameA').textContent = D ? (D.demo ? 'デモ' : D.name) : '';
+  $('nameA').textContent = D ? (D.demo ? 'デモ(合成データ)' : D.name) : '';
   $('nameB').textContent = DB ? DB.name : D ? 'A と同じ CSV' : '';
   $('closeB').hidden = !DB;
   updateLapRows();
@@ -1043,10 +1057,10 @@ function applyLapChange() {
   syncB(); // A の計測ライン・区切りが変わったら、B も同じ場所で切り直す
   updateLapInfo();
   updateLapButtons();
+  curLap = circuitOn ? lapNear(T) : -1;
   updateView();
   CZ = null;
   setTime(Math.min(V.t1, Math.max(V.t0, T)));
-  curLap = circuitOn && D.lap ? lapIndexAt(T) : -1;
   updateLapRows();
   if (D.nvalid) drawPath();
   layoutChart();
@@ -1170,21 +1184,29 @@ function placeCar(m, d, pi, i) {
 // そこからの経過時間と同じだけ、B のラップが同じラインから進んだ位置。区切りを通るたびに並び直すので、セクターごとの差が見える。
 // 出さないのは、B のラップ = A のラップのときと、並べた位置が B のラップのゴールを過ぎたとき。後者は時刻ごとに決めるので、
 // いったん消えても、次の区切りで並び直した位置がゴールの手前なら、また出る(そのセクターの比較はできるので、消したままにしない)
-function refIndexAt(t) {
-  if (!circuitOn || !D.lap) return -1;
+// 「B をセクターごとに並べ直す」を外すと、ゼロ点は計測ライン(ラップの頭)だけになり、ラップ全体での差がそのまま位置の差に出る
+let ghostBySector = true;
+// 時刻 t(A のログ)に並べる B のログの時刻。並べる相手が無いときは NaN
+function refTimeAt(t) {
+  if (!circuitOn || !D || !D.lap) return NaN;
   const b = BD(), sel = bLap(), cur = D.lap.laps[curLap];
-  if (!sel || !cur || sel === cur) return -1;
+  if (!sel || !cur || sel === cur) return NaN;
   let t0 = cur.start, r0 = sel.start;
   const bm = b.sectors ? b.sectors.marks : [];
-  for (const m of D.sectors ? D.sectors.marks : []) { // 両方のラップが通った区切りのうち、A のラップで最後に通ったもの
+  for (const m of ghostBySector && D.sectors ? D.sectors.marks : []) { // 両方のラップが通った区切りのうち、A のラップで最後に通ったもの
     const mb = b === D ? m : bm.find((x) => x.lat === m.lat && x.lon === m.lon); // 別の CSV でも、区切りの場所は A と同じ(syncB)
     if (!mb) continue;
     const a = m.at[curLap], rb = mb.at[b.lap.sel];
     if (isFinite(a) && isFinite(rb) && a <= t && a >= t0) { t0 = a; r0 = rb; }
   }
-  const tr = r0 + (t - t0);
-  return tr < sel.end ? Math.max(0, upperBound(b.t, tr) - 1) : -1;
+  return r0 + (t - t0);
 }
+function refIndexAt(t) {
+  const tr = refTimeAt(t);
+  return isFinite(tr) && tr <= bLap().end ? Math.max(0, upperBound(BD().t, tr) - 1) : -1;
+}
+// B のラップがゴールした(並べた位置が B のラップの終わりに着いた)か。再生はここでも止める
+const bGoal = (t) => { const tr = refTimeAt(t); return isFinite(tr) && tr >= bLap().end; };
 
 // 車体の箱を、地図の縮尺で実車くらいの大きさ(長さ 4.5 m、幅 1.8 m)にする。小さくなりすぎるときは見える大きさで止める。
 // 車体の向きの線は、箱の先から一定の長さだけ伸ばす
@@ -1217,7 +1239,6 @@ function clearView() {
   updateLapInfo();
   $('seek').min = 0; $('seek').max = 0; $('seek').value = 0;
   setVmax('-- km/h');
-  $('meta').textContent = 'CSV を下のラップ欄の「CSV を開く」で選ぶか、ラップ欄の A / B の枠にドロップしてください';
   layoutChart();
   drawCursor(0);
   drawBall(0);
@@ -1245,7 +1266,6 @@ function upperBound(arr, x) { let lo = 0, hi = arr.length; while (lo < hi) { con
 
 function show(T) {
   if (!D) return;
-  syncCurLap(T);
   followChart(T);
   const i = Math.max(0, upperBound(D.t, T) - 1);
   const pi = D.posIdx[i] >= 0 ? D.posIdx[i] : D.firstValid; // FIX 前は最初の有効位置に置く
@@ -1617,7 +1637,8 @@ function frame(now) {
   // 戻る向きには進めない。止めるのは進んでいる向きの端に着いた時だけ(再生を先頭から始めた直後に止まらないように)
   T += Math.max(0, (now - lastFrame) / 1000) * +$('rate').value * playDir;
   lastFrame = now;
-  if (playDir > 0 && T >= V.t1) { T = V.t1; setPlaying(false); }
+  if (playDir > 0 && T >= V.t1) { T = V.t1; setPlaying(false); } // A がゴール(サーキットモードでは、選んだラップの終わり)
+  else if (playDir > 0 && bGoal(T)) { T = Math.max(V.t0, T - (refTimeAt(T) - bLap().end)); setPlaying(false); } // B が先にゴール: その瞬間まで戻して止める
   if (playDir < 0 && T <= V.t0) { T = V.t0; setPlaying(false); }
   show(T);
   if (playing) rafId = requestAnimationFrame(frame);
@@ -1625,7 +1646,7 @@ function frame(now) {
 // dir: 1 = 再生、-1 = 逆再生(省略時は今の向き)。端にいるときは反対の端から始める
 function setPlaying(p, dir = playDir) {
   playDir = dir;
-  if (p && D && playDir > 0 && T >= V.t1) T = V.t0;
+  if (p && D && playDir > 0 && (T >= V.t1 || bGoal(T))) T = V.t0; // A か B がゴールして止まっていたら、頭から
   if (p && D && playDir < 0 && T <= V.t0) T = V.t1;
   playing = p && !!D;
   $('play').textContent = playing && playDir > 0 ? '❚❚' : '▶';
@@ -1649,6 +1670,12 @@ function stepFrame(dir) {
 // ラップ送り: 次のラップの頭へ / 今のラップの頭へ(頭から 1 秒以内なら前のラップの頭へ)。再生中なら再生を続ける
 function stepLap(dir) {
   if (!D || !D.lap || !D.lap.laps.length) return;
+  if (circuitOn && curLap >= 0) { // サーキットモード: A で選ぶラップを送る
+    if (dir > 0) { if (curLap + 1 < D.lap.laps.length) selectLapA(curLap + 1); }
+    else if (T - V.t0 > 1 || curLap === 0) setTime(V.t0);
+    else selectLapA(curLap - 1);
+    return;
+  }
   const starts = D.lap.laps.map((l) => l.start);
   let t;
   if (dir > 0) t = starts.find((s) => s > T + 1e-3);
@@ -1685,11 +1712,10 @@ document.addEventListener('keydown', (e) => {
 map.on('dragstart', () => { $('follow').checked = false; });
 
 // ---- 読み込み ----
-const DEMO_NOTE = 'デモ(合成データ)を表示中。CSV を下のラップ欄の「CSV を開く」で選ぶか、ラップ欄の A / B の枠にドロップしてください(ブラウザーの中だけで読み、どこにも送りません) /';
-// 上のバーの説明と注意書きを、A のログの内容にする
+// 上のバーの注意書きを、A のログの内容にする(ログの名前とラップの要約は、ラップ欄に出す)
 function describe() {
   const skipped = D.n - D.nvalid, note = [];
-  $('meta').textContent = `${D.demo ? DEMO_NOTE : D.name}  ${D.circuit ? D.circuit.name + ' / ' : ''}${D.n} 行 / ${fmtT(D.duration)} / 最高 ${Math.round(D.vmax)} km/h / ${fmtKm(D.distance)}` + (skipped ? ` / 位置なし ${skipped} 行` : '');
+  if (skipped) note.push(`位置なし ${skipped} 行`);
   if (!D.hasG) note.push('静止区間が無いため、G は表示しません');
   else if (!D.hasAxes) note.push('直進での加減速が足りないため、前後 / 左右には分けません(合成 G のみ)');
   if (!D.hdg) note.push(`車体の向き・スリップアングルは出せません: ${D.hdgWhy}`);
@@ -1706,11 +1732,11 @@ function showLog(t, fit) {
   updateStillInfo();
   updateLapInfo();
   updateLapButtons();
+  // サーキットモードは A で選んだラップだけを見るので、最初のラップ(t があれば、その時刻のラップ)を選ぶ
+  curLap = circuitOn ? (t === undefined ? (D.lap && D.lap.laps.length ? 0 : -1) : lapNear(t)) : -1;
   updateView();
   CZ = null;
-  // サーキットモードは A のラップしか描かないので、最初のラップの頭から始める
-  T = t === undefined ? (circuitOn && D.lap ? V.c0 : V.t0) : Math.min(V.t1, Math.max(V.t0, t));
-  curLap = circuitOn && D.lap ? lapIndexAt(T) : -1;
+  T = t === undefined ? V.t0 : Math.min(V.t1, Math.max(V.t0, t));
   updateLapRows();
   if (fit) drawTrack(); else { trackLayer.clearLayers(); lapLayer.clearLayers(); if (D.nvalid) drawPath(); remakeCars(); }
   layoutChart();
@@ -1787,7 +1813,7 @@ function closeB() {
 function swapAB() {
   if (!D) return;
   const b = BD();
-  const toA = b.lap ? b.lap.sel : -1, toB = D.lap ? lapIndexAt(T) : -1;
+  const toA = b.lap ? b.lap.sel : -1, toB = circuitOn ? curLap : lapIndexAt(T);
   const sep = !!DB, tOld = T;
   setPlaying(false);
   map.closePopup();
@@ -1914,7 +1940,6 @@ function refreshDistance() {
   if (DB) computeDistance(DB, gapInertial);
   if (D.lap) D.lap.delta = null; // B のラップとの差は走行距離でそろえているので、作り直す
   updateGapInfo();
-  $('meta').textContent = $('meta').textContent.replace(/最高 \d+ km\/h \/ [\d.,]+ (m|km)/, `最高 ${Math.round(D.vmax)} km/h / ${fmtKm(D.distance)}`);
   setVmax(`${Math.round(D.vmax)} km/h`);
 }
 function updateStillInfo() {
@@ -1937,6 +1962,12 @@ $('gapmode').onchange = (e) => {
   if (D.nvalid) drawPath();
   show(T);
 };
+$('bysector').onchange = (e) => {
+  ghostBySector = e.target.checked;
+  try { localStorage.setItem('ghostBySector', ghostBySector ? '1' : '0'); } catch (err) { /* 無視 */ }
+  if (D) show(T);
+};
+try { if (localStorage.getItem('ghostBySector') === '0') { ghostBySector = false; $('bysector').checked = false; } } catch (e) { /* 既定 */ }
 $('density').onchange = (e) => { trackHz = +e.target.value; if (D && D.nvalid) drawPath(); };
 
 // ---- ドロップ: ラップ欄の A / B それぞれの枠に落とす(落とした側に開く)。ほかの場所に落としても何もしない ----
@@ -1985,10 +2016,10 @@ addEventListener('drop', (e) => {
 $('circuit').onchange = (e) => {
   circuitOn = e.target.checked;
   if (!D) return;
+  curLap = circuitOn ? lapNear(T) : -1;
   updateView();
   CZ = null;
   setTime(Math.min(V.t1, Math.max(V.t0, T)));
-  curLap = circuitOn ? lapIndexAt(T) : -1;
   updateLapRows();
   if (D.nvalid) drawPath();
   layoutChart();
