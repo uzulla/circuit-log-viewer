@@ -517,15 +517,21 @@ function savedGate(name) {
 function detectLaps(d) {
   d.lap = null;
   d.lapManualError = '';
+  d.circuit = null;
   if (!d.nvalid) return;
   const src = lapSrc(d);
+  // 場所が分かっているサーキット(circuits.js)のログなら、自動検出の代わりにその計測ラインを使う。セクターの既定にも使うので、計測ラインを置き直していても調べる
+  const found = Circuits.detect(src, Lap.gateAt); // circuits.js
+  const known = found ? found.lap : null;
+  if (found) d.circuit = found.circuit;
   const manual = savedGate(d.name);
   let r = null;
   if (manual) {
     r = Lap.gateAt(src, manual.lat, manual.lon);
     if (r.error) { d.lapManualError = r.error; r = null; } // 覚えていた場所が使えなければ自動に戻す(メッセージを出す)
+    else r.gate.placed = true;
   }
-  if (!r) r = Lap.detect(src);
+  if (!r) r = known || Lap.detect(src);
   if (r) d.lap = lapStats(r);
   computeSectors(d);
 }
@@ -535,16 +541,20 @@ function detectLaps(d) {
 // 各ラップの中で最初に横切った時刻で区切る。区切りの順番は、ラップの中での位置(平均)で決める
 const sectorKey = (name) => 'sectors:' + name;
 const SECTOR_MIN_DIST = 10; // m。これより近い区切りは同じ場所とみなす(同じ時刻に横切り、セクターにならない)
-function savedSectors(name) {
-  try { const v = JSON.parse(storeGet(sectorKey(name))); return Array.isArray(v) ? v.filter((p) => p && isFinite(p.lat) && isFinite(p.lon)) : []; } catch (e) { return []; }
+// 保存が無いログは、サーキットが分かっていればその区切りを使う。一度でも置いたり消したりしたら、保存した方だけを使う
+function savedSectors(d) {
+  const raw = storeGet(sectorKey(d.name));
+  if (raw == null) return d.circuit ? d.circuit.sectors.map((p) => ({ lat: p.lat, lon: p.lon })) : [];
+  try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter((p) => p && isFinite(p.lat) && isFinite(p.lon)) : []; } catch (e) { return []; }
 }
-function storeSectors(name, list) {
-  if (list.length) storeSet(sectorKey(name), JSON.stringify(list)); else storeDel(sectorKey(name));
+function storeSectors(d, list) {
+  // サーキットの区切りがあるログで全部消したときは「空」を保存する(保存を消すと、サーキットの区切りに戻ってしまう)
+  if (list.length || d.circuit) storeSet(sectorKey(d.name), JSON.stringify(list)); else storeDel(sectorKey(d.name));
 }
 const lapSrc = (d) => ({ n: d.n, t: d.t, lat: d.rLat, lon: d.rLon, speed: d.rSpeed, valid: d.valid });
 function computeSectors(d) {
   d.sectors = null;
-  const marks = savedSectors(d.name);
+  const marks = savedSectors(d);
   if (!d.lap || !marks.length) return;
   const laps = d.lap.laps;
   const src = lapSrc(d);
@@ -766,7 +776,7 @@ function updateLapInfo() {
   const r = D.lap, sc = D.sectors;
   const nsec = sc ? sc.marks.length + 1 : 0;
   $('lapsum').textContent = `${r.laps.length} 周 / ベスト ${r.best ? fmtLap(r.best.time) : '--'} / 平均 ${fmtLap(r.avg)}` +
-    (sc && isFinite(sc.ideal) ? ` / 理論ベスト ${fmtLap(sc.ideal)}` : '') + (r.gate.manual ? ' / 計測ライン: 手動' : ' / 計測ライン: 自動');
+    (sc && isFinite(sc.ideal) ? ` / 理論ベスト ${fmtLap(sc.ideal)}` : '') + ` / 計測ライン: ${r.gate.placed ? '手動' : D.circuit && r.gate.manual ? D.circuit.name : '自動'}`;
   // 列: 周 / タイム / ベストとの差 / セクター 1..n
   const cols = `3em 6.5em 5.5em${' 5.5em'.repeat(nsec)}`;
   const head = $('lapshead');
@@ -932,12 +942,12 @@ function lapMenu(latlng) {
     box.appendChild(b);
   };
   add('ここを計測ラインにする', () => setManualGate(latlng));
-  if (savedGate(D.name)) add('計測ラインを自動検出に戻す', () => setManualGate(null));
+  if (savedGate(D.name)) add(D.circuit ? `計測ラインを${D.circuit.name}の位置に戻す` : '計測ラインを自動検出に戻す', () => setManualGate(null));
   add('ここにセクターの区切りを置く', () => addSector(latlng));
   // 近くにある区切りは消せる(地図に出ている区切りの線から画面上で 30 px 以内の、最も近いもの)。
   // 線の中央ではなく線そのものからの距離で見る(拡大すると線が長くなり、端や番号の近くを押しても中央から 30 px を超える)。
   // 保存の並びで最初に当たったものを消すと、隣の区切りや、地図に出ていない区切り(ラップの中で通っていないもの)が消える
-  const marks = savedSectors(D.name);
+  const marks = savedSectors(D);
   const pt = map.latLngToContainerPoint(latlng);
   let near = null, nearPx = 30;
   for (const m of D.sectors ? D.sectors.marks : []) {
@@ -949,12 +959,14 @@ function lapMenu(latlng) {
       // 保存済みのうち、その区切りから 10 m 以内のもの(以前の版で重ねて置けた分)も一緒に消す。
       // 地図に出ている区切り同士は 10 m 以上離れているので、ほかの区切りは消えない
       // 保存分はここで読み直す(メニューを開いたあとに変わっていても、古い一覧で上書きしない)
-      storeSectors(D.name, savedSectors(D.name).filter((m) => haversine(m.lat, m.lon, near.lat, near.lon) >= SECTOR_MIN_DIST));
+      storeSectors(D, savedSectors(D).filter((m) => haversine(m.lat, m.lon, near.lat, near.lon) >= SECTOR_MIN_DIST));
       computeSectors(D);
       applyLapChange();
     });
   }
-  if (marks.length) add('セクターの区切りをすべて消す', () => { storeSectors(D.name, []); computeSectors(D); applyLapChange(); });
+  if (marks.length) add('セクターの区切りをすべて消す', () => { storeSectors(D, []); computeSectors(D); applyLapChange(); });
+  // サーキットの区切りを置き直したり消したりしたログは、元の区切りに戻せる
+  if (D.circuit && storeGet(sectorKey(D.name)) != null) add(`セクターの区切りを${D.circuit.name}の位置に戻す`, () => { storeDel(sectorKey(D.name)); computeSectors(D); applyLapChange(); });
   // 長押しを離したときのクリックで閉じないよう、地図のクリックでは閉じない(× か別の場所の長押しで閉じる)
   L.popup({ closeOnClick: false, autoClose: true, className: 'mapmenu-popup' }).setLatLng(latlng).setContent(box).openOn(map);
 }
@@ -968,7 +980,7 @@ function setManualGate(latlng) {
     }
     storeSet(gateKey(D.name), JSON.stringify({ lat: r.gate.lat, lon: r.gate.lon }));
     detectLaps(D);
-    if (!D.lap || !D.lap.gate.manual) { D.lap = lapStats(r); computeSectors(D); } // 念のため(保存はメモリにも落ちるので、普段はここに来ない。セクターも新しいラップで)
+    if (!D.lap || !D.lap.gate.placed) { r.gate.placed = true; D.lap = lapStats(r); computeSectors(D); } // 念のため(保存はメモリにも落ちるので、普段はここに来ない。セクターも新しいラップで)
   } else {
     storeDel(gateKey(D.name));
     detectLaps(D);
@@ -981,11 +993,11 @@ function addSector(latlng) {
   if (!D.lap) { $('notice').textContent = 'ラップが無いログには、セクターを置けません'; return; }
   const r = Lap.gateAt(lapSrc(D), latlng.lat, latlng.lng);
   if (r.error === 'far') { $('notice').textContent = 'セクターの区切りは軌跡の近く(30 m 以内)を長押ししてください'; return; }
-  const marks = savedSectors(D.name);
+  const marks = savedSectors(D);
   const mark = { lat: r.gate.lat, lon: r.gate.lon };
   if (marks.some((m) => haversine(m.lat, m.lon, mark.lat, mark.lon) < SECTOR_MIN_DIST)) { $('notice').textContent = 'その場所には、すでにセクターの区切りがあります'; return; }
   marks.push(mark);
-  storeSectors(D.name, marks);
+  storeSectors(D, marks);
   computeSectors(D);
   // 今置いた区切りが使われたかで判断する(以前に置いて使われなかった区切りが残っていても、関係なく)
   const used = D.sectors && D.sectors.marks.some((m) => m.lat === mark.lat && m.lon === mark.lon);
@@ -1583,7 +1595,7 @@ function load(text, name, demo) {
     return;
   }
   const skipped = D.n - D.nvalid;
-  $('meta').textContent = `${demo ? DEMO_NOTE : name}  ${D.n} 行 / ${fmtT(D.duration)} / 最高 ${Math.round(D.vmax)} km/h / ${fmtKm(D.distance)}` + (skipped ? ` / 位置なし ${skipped} 行` : '');
+  $('meta').textContent = `${demo ? DEMO_NOTE : name}  ${D.circuit ? D.circuit.name + ' / ' : ''}${D.n} 行 / ${fmtT(D.duration)} / 最高 ${Math.round(D.vmax)} km/h / ${fmtKm(D.distance)}` + (skipped ? ` / 位置なし ${skipped} 行` : '');
   if (!D.hasG) $('notice').textContent = '静止区間が無いため、G は表示しません';
   else if (!D.hasAxes) $('notice').textContent = '直進での加減速が足りないため、前後 / 左右には分けません(合成 G のみ)';
   const hn = !D.hdg ? `車体の向き・スリップアングルは出せません: ${D.hdgWhy}`
