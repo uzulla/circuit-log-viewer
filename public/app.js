@@ -706,13 +706,85 @@ function ensureDelta() {
 // 差をセクターごとに見る: 見ているラップでセクターの区切りを通るたびに、差を 0 に戻す(その区切りを通った時点の差を引く)。
 // 戻り値は、区切りを通った時刻 t と、その時点の差 v の並び(時刻順)。「B をセクターごとに並べ直す」を外しているか、区切りが無ければ空
 function deltaBases(dl) {
-  if (!ghostBySector || !D.sectors || !D.lap || !D.lap.laps[curLap]) return [];
-  return D.sectors.marks.map((m) => m.at[curLap]).filter((t) => isFinite(t)).sort((a, b) => a - b)
-    .map((t) => ({ t, v: dl.arr[Math.min(D.n - 1, upperBound(D.t, t))] })).filter((x) => isFinite(x.v));
+  if (!D.lap || !D.lap.laps[curLap]) return [];
+  // セクターの区切り: 線を通った時刻は行と行の間なので、その次の行から新しいセクター(基準も次の行の差)
+  const bs = (ghostBySector && D.sectors ? D.sectors.marks.map((m) => m.at[curLap]).filter((t) => isFinite(t)) : [])
+    .map((t) => ({ t, v: dl.arr[Math.min(D.n - 1, upperBound(D.t, t))] }));
+  // SYNC ポイントも、区切りと同じく 0 に戻す。こちらは置いたときに表示していた行(その時刻以前の最後の行)からで、その行がちょうど 0 になる
+  for (const p of syncPts) { const i = Math.max(0, upperBound(D.t, p.t) - 1); bs.push({ t: D.t[i], v: dl.arr[i], from: true }); }
+  return bs.filter((x) => isFinite(x.v)).sort((a, b) => a.t - b.t);
 }
 // 行 i が入っているセクターの番号(0 = 最初の区切りの手前)と、そのセクターの中での差
-function deltaSeg(bases, i) { let k = 0; while (k < bases.length && D.t[i] > bases[k].t) k++; return k; }
+function deltaSeg(bases, i) { let k = 0; while (k < bases.length && (bases[k].from ? D.t[i] >= bases[k].t : D.t[i] > bases[k].t)) k++; return k; }
+// 差を読む行。ラップの頭は行と行の間なので、その時刻以前の行は前のラップの行(前のラップの差が入っている)。そのときは次の行を読む
+const deltaRow = (i) => (D.t[i] <= V.c0 && i + 1 < D.n ? i + 1 : i);
 const deltaIn = (dl, bases, i, k = deltaSeg(bases, i)) => dl.arr[i] - (k ? bases[k - 1].v : 0);
+// SYNC ポイント: B のコマを A のコマと同じ場所にそろえ直す場所(セクターの区切りを、好きな場所に足すのと同じ)。いくつでも置ける。
+// { t: A のログの時刻, r: そのとき A と同じ地点にいる B のログの時刻 } を時刻の順に。A / B のラップを選び直すと全部消える
+let syncPts = [];
+const SYNC_NEAR = 0.5; // s。これより近くにもう 1 つは置かない(置き直しになる)
+function clearSync() { syncPts = []; }
+function syncChanged() { updateSyncButtons(); layoutChart(); show(T); }
+function updateSyncButtons() {
+  $('syncadd').disabled = !D || !lapOverlay(); // そろえる相手(A と別の B のラップ)があるときだけ押せる
+  $('syncdel').disabled = !syncPts.length;
+}
+// A の行 i のコマの場所を、B のラップが通った時刻(B のログ)。
+// 走行距離の割合で合わせた行(ov.rows)は、走るラインや GPS の誤差で前後に数 m〜数十 m ずれるので、
+// その前後 SYNC_SEARCH_M の B の道筋から、A のコマにいちばん近い点を探す(位置の記録の間は直線でつなぎ、その上に垂線を下ろす)
+const SYNC_SEARCH_M = 150;
+function syncTimeB(ov, i) {
+  const b = ov.b, guess = ov.rows[i - ov.i0], sel = bLap();
+  const pa = D.posIdx[i];
+  if (pa < 0 || b.posIdx[guess] < 0) return b.t[guess];
+  const lat0 = D.lat[pa], lon0 = D.lon[pa], kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110540;
+  const xy = (j) => [(b.lon[j] - lon0) * kx, (b.lat[j] - lat0) * ky]; // A のコマを原点にした m
+  // 探す範囲の、位置が記録された行(posIdx が自分自身の行)を順に
+  const j0 = upperBound(b.t, sel.start), j1 = upperBound(b.t, sel.end);
+  // まず前後 SYNC_SEARCH_M。いちばん近い点が範囲の端なら、その先にもっと近い点があるかもしれないので、端でなくなるまでそちらへ広げる
+  // (コースアウトや迂回で、距離の割合の当たりが大きく外れたとき。最初からラップ全体を探すと、ヘアピンや並走する区間の別の場所に合うことがある)
+  let lo = guess, hi = guess, loLim = SYNC_SEARCH_M, hiLim = SYNC_SEARCH_M, bestT = b.t[guess];
+  for (;;) {
+    while (lo > j0 && b.cum[guess] - b.cum[lo] < loLim) lo--;
+    while (hi < j1 - 1 && b.cum[hi] - b.cum[guess] < hiLim) hi++;
+    let best = Infinity, bestJ = -1, first = -1, last = -1, prev = -1, pp = null;
+    for (let j = lo; j <= hi; j++) {
+      if (b.posIdx[j] !== j) continue;
+      if (first < 0) first = j;
+      last = j;
+      const q = xy(j);
+      if (prev >= 0) { // 線分 prev → j の上で、原点にいちばん近い点
+        const dx = q[0] - pp[0], dy = q[1] - pp[1], len2 = dx * dx + dy * dy;
+        const u = len2 > 0 ? Math.max(0, Math.min(1, -(pp[0] * dx + pp[1] * dy) / len2)) : 0;
+        const ex = pp[0] + dx * u, ey = pp[1] + dy * u, d2 = ex * ex + ey * ey;
+        if (d2 < best) { best = d2; bestT = b.t[prev] + (b.t[j] - b.t[prev]) * u; bestJ = u < 0.5 ? prev : j; }
+      } else { const d2 = q[0] * q[0] + q[1] * q[1]; if (d2 < best) { best = d2; bestT = b.t[j]; bestJ = j; } }
+      prev = j; pp = q;
+    }
+    if (bestJ >= 0 && bestJ === first && lo > j0) loLim += SYNC_SEARCH_M;
+    else if (bestJ >= 0 && bestJ === last && hi < j1 - 1) hiLim += SYNC_SEARCH_M;
+    else break;
+  }
+  return bestT;
+}
+// SYNC+: いまの再生位置に置く
+function syncAdd() {
+  const ov = lapOverlay();
+  if (!ov) return;
+  const i = Math.max(ov.i0, Math.min(ov.i1 - 1, upperBound(D.t, T) - 1));
+  syncPts = syncPts.filter((p) => Math.abs(p.t - T) > SYNC_NEAR);
+  syncPts.push({ t: T, r: syncTimeB(ov, i) });
+  syncPts.sort((a, b) => a.t - b.t);
+  syncChanged();
+}
+// SYNC−: 再生位置にいちばん近いもの(前後どちらでも)を消す
+function syncDel() {
+  if (!syncPts.length) return;
+  let k = 0;
+  for (let i = 1; i < syncPts.length; i++) if (Math.abs(syncPts[i].t - T) < Math.abs(syncPts[k].t - T)) k = i;
+  syncPts.splice(k, 1);
+  syncChanged();
+}
 // グラフに B のラップを重ねるための対応: A の今のラップの各行 → 同じ地点(走行距離の割合)にいる B の行
 function lapOverlay() {
   if (!circuitOn || !D || !D.lap) return null;
@@ -747,6 +819,7 @@ function selectLapA(k, t) {
   if (!D || !D.lap || !D.lap.laps[k]) return;
   if (!circuitOn) { setTime(t === undefined ? D.lap.laps[k].start : t); return; } // サーキットモードでなければ、頭へ移るだけ
   curLap = k;
+  clearSync();
   updateView();
   CZ = null;
   T = t === undefined ? V.t0 : Math.min(V.t1, Math.max(V.t0, t));
@@ -816,6 +889,7 @@ function setLapDiff(row, d, l) {
   el.classList.toggle('minus', text[0] === '−' && !zero);
 }
 function updateLapRows() {
+  updateSyncButtons();
   if (!D) return;
   const b = BD();
   [...$('lapsA').children].forEach((row, k) => { row.classList.toggle('cur', k === curLap); setLapDiff(row, D, D.lap.laps[k]); });
@@ -826,6 +900,7 @@ function setSelLap(k) {
   const b = BD();
   if (!b || !b.lap) return;
   b.lap.sel = b.lap.sel === k ? -1 : k;
+  clearSync();
   updateLapRows();
   drawLaps();
   layoutChart();
@@ -1080,6 +1155,7 @@ function addSector(latlng) {
 // ラップが変わったら、表示範囲・ラップ一覧・地図・グラフを作り直す
 function applyLapChange() {
   syncB(); // A の計測ライン・区切りが変わったら、B も同じ場所で切り直す
+  clearSync();
   updateLapInfo();
   updateLapButtons();
   curLap = circuitOn ? lapNear(T) : -1;
@@ -1224,14 +1300,15 @@ function refTimeAt(t) {
     const a = m.at[curLap], rb = mb.at[b.lap.sel];
     if (isFinite(a) && isFinite(rb) && a <= t && a >= t0) { t0 = a; r0 = rb; }
   }
+  for (const p of syncPts) if (p.t <= t && p.t >= t0) { t0 = p.t; r0 = p.r; } // SYNC ポイントが、いちばん最後のゼロ点なら、そこから
   return r0 + (t - t0);
 }
 function refIndexAt(t) {
   const tr = refTimeAt(t);
-  return isFinite(tr) && tr <= bLap().end ? Math.max(0, upperBound(BD().t, tr) - 1) : -1;
+  if (!isFinite(tr) || tr > bLap().end) return -1;
+  const bt = BD().t, j = Math.max(0, upperBound(bt, tr) - 1);
+  return j + 1 < bt.length && bt[j + 1] - tr < tr - bt[j] ? j + 1 : j; // 時刻がいちばん近い行(手前の行に寄せると、B のコマがいつも少し後ろになる)
 }
-// B のラップがゴールした(並べた位置が B のラップの終わりに着いた)か。再生はここでも止める
-const bGoal = (t) => { const tr = refTimeAt(t); return isFinite(tr) && tr >= bLap().end; };
 
 // 車体の箱を、地図の縮尺で実車くらいの大きさ(長さ 4.5 m、幅 1.8 m)にする。小さくなりすぎるときは見える大きさで止める。
 // 車体の向きの線は、箱の先から一定の長さだけ伸ばす
@@ -1303,7 +1380,8 @@ function show(T) {
   // B との差: セクターごとに 0 に戻す設定で区切りがあれば「このセクターの中での差 / ラップの頭からの差」、無ければラップの頭からの差
   const fd = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(3)} s`;
   const bases = dl ? deltaBases(dl) : [];
-  $('delta').textContent = dl && isFinite(dl.arr[i]) ? (bases.length ? `${fd(deltaIn(dl, bases, i))} (周 ${fd(dl.arr[i])})` : fd(dl.arr[i])) : '--';
+  const di = dl ? deltaRow(i) : i;
+  $('delta').textContent = dl && isFinite(dl.arr[di]) ? (bases.length ? `${fd(deltaIn(dl, bases, di))} (周 ${fd(dl.arr[di])})` : fd(dl.arr[di])) : '--';
   $('fblr').textContent = isFinite(D.fb[i]) ? `${signed(D.fb[i])} / ${signed(D.lr[i])} G` : '--';
   drawBall(i);
   $('gbar').style.width = D.hasG && Number.isFinite(D.dynG[i]) ? Math.min(100, D.dynG[i] / Math.max(1.5, D.gmax) * 100) + '%' : '0';
@@ -1411,33 +1489,77 @@ function layoutChart() {
   const padL = 40, padR = 8, sw = w - padL - padR, span = Math.max(1e-6, R.t1 - R.t0);
   const xOf = (t) => padL + ((t - R.t0) / span) * sw;
   const delta = circuitOn ? ensureDelta() : null;
-  const slipRow = delta ? 3 : 2;
-  const np = slipRow + (D.hdg ? 1 : 0), ph = h / np;
+  // 出す段(上から順)。入 / 切はグラフの上のボタン。Δ は B のラップを選んでいるとき、β は車体の向きを推定できたログだけ、
+  // 前後 G・左右 G は G を前後 / 左右に分けられたログだけ
+  const rows = ['v', 'g', 'f', 'l', 'd', 'b'].filter((k) => chartOn[k] && (k !== 'd' || delta) && (k !== 'b' || D.hdg) && ((k !== 'f' && k !== 'l') || D.hasAxes));
+  const rowOf = (k) => rows.indexOf(k);
+  const np = Math.max(1, rows.length), ph = h / np;
   const yTop = (k) => k * ph + 4, yBot = (k) => (k + 1) * ph - 4;
   const i0 = Math.max(0, upperBound(D.t, R.t0) - 1), i1 = Math.min(D.n, upperBound(D.t, R.t1) + 1);
   const stepV = Math.max(1, Math.floor((i1 - i0) / (w * 2)));
   const frame = (y0, y1, label, top, bottom) => {
     c.strokeStyle = '#26304d'; c.fillStyle = '#8591b0'; c.font = '11px sans-serif'; c.lineWidth = 1;
     c.beginPath(); c.moveTo(padL, y0); c.lineTo(w - padR, y0); c.moveTo(padL, y1); c.lineTo(w - padR, y1); c.stroke();
-    c.fillText(top, 2, y0 + 10);
-    if (bottom) c.fillText(bottom, 2, y1 - 2);
-    c.fillText(label, 2, (y0 + y1) / 2 + 4);
+    // 段が低いと見出しが重なるので、入る分だけ出す(段の名前 > 上の目盛り > 下の目盛り)
+    // 速度・G は label が空で、bottom が段の名前
+    const rh = y1 - y0, lines = (label ? 1 : 0) + 1 + (bottom ? 1 : 0);
+    if (rh >= lines * 13 - 1) {
+      c.fillText(top, 2, y0 + 10);
+      if (bottom) c.fillText(bottom, 2, y1 - 2);
+      if (label) c.fillText(label, 2, (y0 + y1) / 2 + 4);
+    } else if (!label && rh >= 25) { c.fillText(top, 2, y0 + 10); c.fillText(bottom, 2, y1 - 2); } // 2 行は入る
+    else c.fillText(label || bottom || top, 2, (y0 + y1) / 2 + 4); // 名前だけ
   };
-  // B のラップ(青)。A の今のラップの区間に、同じ地点どうしを重ねる。A より先に描く(重なるところは A が上)
-  const ov = lapOverlay();
+  // B のラップ(青)。A の今のラップの区間に、B のコマと同じ時刻どうしを重ねる: ある時刻の B の値は、そのとき地図の B のコマがいる場所の値。
+  // ゼロ点(計測ライン、セクターの区切り、SYNC ポイント)で B を並べ直すと、グラフの B もそこで時刻がずれる(線はそこで切れる)。
+  // B が先にゴールしたあとは、B の線は無い。A より先に描く(重なるところは A が上)
+  const ovD = lapOverlay();
+  const ov = ovD && { b: ovD.b, i0: ovD.i0, i1: ovD.i1, rows: Int32Array.from({ length: ovD.i1 - ovD.i0 }, (_, k) => refIndexAt(D.t[ovD.i0 + k])) };
+  // B を並べ直す時刻(A のログ)。ここで B の線を切る
+  const ovCuts = !ov ? [] : [...(ghostBySector && D.sectors ? D.sectors.marks.map((m) => m.at[curLap]) : []), ...syncPts.map((p) => p.t)].filter((t) => isFinite(t)).sort((a, b) => a - b);
   const plotB = (arr, yOf) => {
     if (!ov) return;
     c.strokeStyle = CHART_B; c.lineWidth = 1.5; c.beginPath();
     let started = false;
+    let cut = 0, prev = -Infinity;
     for (let i = Math.max(ov.i0, i0); i < Math.min(ov.i1, i1); i += stepV) {
       const v = arr[ov.rows[i - ov.i0]];
+      while (cut < ovCuts.length && ovCuts[cut] <= D.t[i]) { if (ovCuts[cut] > prev) started = false; cut++; } // 並べ直したところはつながない
+      prev = D.t[i];
       if (!isFinite(v)) { started = false; continue; }
       const x = xOf(D.t[i]), y = yOf(v);
       if (!started) { c.moveTo(x, y); started = true; } else c.lineTo(x, y);
     }
     c.stroke();
   };
-  const plot = (arr, arrB, y0, y1, max, color, label, unit) => {
+  // 山(と谷)の値を線のそばに書く。delta より大きく上下したところだけを山 / 谷とみなす(細かいぎざぎざは拾わない)。
+  // at(n) = n 番目の点の [時刻, 値](値が無ければ NaN)。重なる数字は、大きい山(深い谷)を優先して残す
+  const labelPeaks = (count, at, yOf, y0, y1, o, placed) => {
+    const found = []; // [x, 値, 山か]
+    let hi = -Infinity, hiT = 0, lo = Infinity, loT = 0, up = null, cut = 0; // up = null: まだ向きが決まっていない(範囲の端の値は、山 / 谷にしない)
+    for (let n = 0; n < count; n++) {
+      const [t, v] = at(n);
+      if (!isFinite(v)) continue;
+      while (o.cuts && cut < o.cuts.length && o.cuts[cut] <= t) { cut++; hi = -Infinity; lo = Infinity; up = null; } // B を並べ直したところの段差は、山 / 谷にしない
+      if (v > hi) { hi = v; hiT = t; }
+      if (v < lo) { lo = v; loT = t; }
+      if (up !== false && v < hi - o.delta) { if (up !== null) found.push([xOf(hiT), hi, true]); up = false; lo = v; loT = t; }
+      else if (up !== true && v > lo + o.delta) { if (o.mins && up !== null) found.push([xOf(loT), lo, false]); up = true; hi = v; hiT = t; }
+    }
+    c.font = '10px sans-serif'; c.fillStyle = o.color; c.textAlign = 'center';
+    found.sort((a, b) => (a[2] === b[2] ? (a[2] ? b[1] - a[1] : a[1] - b[1]) : a[2] ? -1 : 1));
+    for (const [x, v, isMax] of found) {
+      const text = o.fmt(v), tw = c.measureText(text).width, above = isMax !== !!o.flip;
+      const ty = Math.max(y0 + 9, Math.min(y1 - 2, yOf(v) + (above ? -4 : 11)));
+      const rx = Math.max(padL + tw / 2, Math.min(w - padR - tw / 2, x));
+      const box = [rx - tw / 2 - 2, ty - 9, rx + tw / 2 + 2, ty + 2];
+      if (placed.some((q) => box[0] < q[2] && box[2] > q[0] && box[1] < q[3] && box[3] > q[1])) continue;
+      placed.push(box);
+      c.fillText(text, rx, ty);
+    }
+    c.textAlign = 'left';
+  };
+  const plot = (arr, arrB, y0, y1, max, color, label, unit, pk) => {
     frame(y0, y1, '', `${max.toFixed(max < 5 ? 1 : 0)}${unit}`, label);
     const yOf = (v) => y1 - Math.min(1, v / max) * (y1 - y0);
     if (arrB) plotB(arrB, yOf);
@@ -1460,6 +1582,14 @@ function layoutChart() {
       if (hi !== lo) c.lineTo(x, yOf(hi));
     }
     c.stroke();
+    if (pk && y1 - y0 >= 30) { // 段が低すぎるときは書かない
+      const placed = [];
+      labelPeaks(i1 - i0, (n) => [D.t[i0 + n], arr[i0 + n]], yOf, y0, y1, { ...pk, color: '#ff9a9a' }, placed); // A: 山は上、谷は下
+      if (arrB && ov && pk.b) { // B: 山は下、谷は上(A の数字と重なるときは出さない)
+        const a = Math.max(ov.i0, i0), e = Math.min(ov.i1, i1);
+        labelPeaks(e - a, (n) => [D.t[a + n], arrB[ov.rows[a + n - ov.i0]]], yOf, y0, y1, { ...pk, color: '#8fcaff', flip: true, cuts: ovCuts }, placed);
+      }
+    }
   };
   // 線の色は A = 赤、B = 青(どの段も同じ。段の中身は左の見出しで分かる)。目盛りは A と B の大きい方に合わせる
   const spOf = (d) => Float64Array.from({ length: d.n }, (_, i) => (d.fix[i] === 3 ? d.speed_kmh[i] : NaN));
@@ -1469,9 +1599,35 @@ function layoutChart() {
   for (let i = i0; i < i1; i++) { const v = D.dynG[i]; if (v > gmax) gmax = v; }
   if (ov) for (let i = Math.max(ov.i0, i0); i < Math.min(ov.i1, i1); i++) { const v = ov.b.dynG[ov.rows[i - ov.i0]]; if (v > gmax) gmax = v; }
   const spA = spOf(D);
-  plot(spA, ov && (ov.b === D ? spA : spOf(ov.b)), yTop(0), yBot(0), Math.max(10, Math.ceil(vmax / 10) * 10), CHART_A, '速度', 'km/h');
-  plot(D.dynG, ov && ov.b.dynG, yTop(1), yBot(1), Math.max(0.5, Math.ceil(gmax * 4) / 4), CHART_A, 'G', 'G');
-  if (delta) { // B のラップとの差。上 = 遅い(+)、下 = 速い(−)
+  if (rowOf('v') >= 0) plot(spA, ov && (ov.b === D ? spA : spOf(ov.b)), yTop(rowOf('v')), yBot(rowOf('v')), Math.max(10, Math.ceil(vmax / 10) * 10), CHART_A, '速度', 'km/h', { delta: 8, mins: true, b: true, fmt: (v) => v.toFixed(0) });
+  if (rowOf('g') >= 0) plot(D.dynG, ov && ov.b.dynG, yTop(rowOf('g')), yBot(rowOf('g')), Math.max(0.5, Math.ceil(gmax * 4) / 4), CHART_A, 'G', 'G');
+  // 前後 G(上 = 加速、下 = 減速)と左右 G(上 = 右コーナー、下 = 左コーナー)。中央が 0。目盛りは見えている範囲の大きさに合わせる
+  const plotSigned = (k, arr, arrB, label) => {
+    if (rowOf(k) < 0) return;
+    let peak = 0;
+    for (let i = i0; i < i1; i++) { const v = Math.abs(arr[i]); if (v > peak) peak = v; }
+    if (ov && arrB) for (let i = Math.max(ov.i0, i0); i < Math.min(ov.i1, i1); i++) { const v = Math.abs(arrB[ov.rows[i - ov.i0]]); if (v > peak) peak = v; }
+    const sc = Math.max(0.5, Math.ceil(peak * 2) / 2); // 0.5 G 刻み(左の見出しの幅に収まる桁数にする)
+    const y0 = yTop(rowOf(k)), y1 = yBot(rowOf(k)), ym = (y0 + y1) / 2, half = (y1 - y0) / 2;
+    frame(y0, y1, label, `+${sc.toFixed(1)}G`, `−${sc.toFixed(1)}G`);
+    c.strokeStyle = '#4a526e'; c.lineWidth = 1; c.beginPath(); c.moveTo(padL, ym); c.lineTo(w - padR, ym); c.stroke();
+    const yOf = (v) => ym - Math.max(-1, Math.min(1, v / sc)) * half;
+    if (ov && arrB) plotB(arrB, yOf);
+    c.strokeStyle = CHART_A; c.lineWidth = 1.5; c.beginPath();
+    let started = false;
+    for (let i = i0; i < i1; i += stepV) {
+      let lo = Infinity, hi = -Infinity; // 間引いても短いピークを残す
+      for (let j = i; j < Math.min(i1, i + stepV); j++) { const v = arr[j]; if (isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+      if (lo === Infinity) { started = false; continue; }
+      const x = xOf(D.t[i]);
+      if (!started) { c.moveTo(x, yOf(lo)); started = true; } else c.lineTo(x, yOf(lo));
+      if (hi !== lo) c.lineTo(x, yOf(hi));
+    }
+    c.stroke();
+  };
+  plotSigned('f', D.fb, ov && ov.b.hasAxes ? ov.b.fb : null, '前後');
+  plotSigned('l', D.lr, ov && ov.b.hasAxes ? ov.b.lr : null, '左右');
+  if (rowOf('d') >= 0) { // B のラップとの差。上 = 遅い(+)、下 = 速い(−)
     // 目盛りは、いま見えている範囲の差の大きさに合わせる(ログ全体の周に合わせると、差の小さい周どうしでは線が平らになって読めない)
     let peak = 0;
     // 見ているラップの行だけを使う(範囲の端に掛かる前後の周の行は、その周の差なので入れない)
@@ -1479,7 +1635,7 @@ function layoutChart() {
     const bases = deltaBases(delta); // セクターの区切りごとに 0 に戻す(設定による)
     for (let i = i0; i < i1; i++) { const v = Math.abs(deltaIn(delta, bases, i)); if (v > peak && inLap(i)) peak = v; }
     const sc = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find((v) => v >= peak * 1.05) || Math.ceil(peak / 500) * 500;
-    const y0 = yTop(2), y1 = yBot(2), ym = (y0 + y1) / 2, half = (y1 - y0) / 2;
+    const y0 = yTop(rowOf('d')), y1 = yBot(rowOf('d')), ym = (y0 + y1) / 2, half = (y1 - y0) / 2;
     frame(y0, y1, 'Δ', `+${sc < 1 ? sc.toFixed(1) : sc}s`, `−${sc < 1 ? sc.toFixed(1) : sc}s`);
     c.strokeStyle = '#4a526e'; c.beginPath(); c.moveTo(padL, ym); c.lineTo(w - padR, ym); c.stroke();
     c.lineWidth = 1.5;
@@ -1493,8 +1649,8 @@ function layoutChart() {
       px = x; py = y;
     }
   }
-  if (D.hdg) { // スリップアングル(車体 − 進行方向)。上 = 車体が右を向く、下 = 左。±SLIP_CHART_DEG を超える分は端に張り付ける
-    const y0 = yTop(slipRow), y1 = yBot(slipRow), ym = (y0 + y1) / 2, sc = SLIP_CHART_DEG, half = (y1 - y0) / 2;
+  if (rowOf('b') >= 0) { // スリップアングル(車体 − 進行方向)。上 = 車体が右を向く、下 = 左。±SLIP_CHART_DEG を超える分は端に張り付ける
+    const y0 = yTop(rowOf('b')), y1 = yBot(rowOf('b')), ym = (y0 + y1) / 2, sc = SLIP_CHART_DEG, half = (y1 - y0) / 2;
     frame(y0, y1, 'β', `右${sc}°`, `左${sc}°`);
     c.strokeStyle = '#4a526e'; c.lineWidth = 1; c.beginPath(); c.moveTo(padL, ym); c.lineTo(w - padR, ym); c.stroke();
     const yOf = (v) => ym - Math.max(-1, Math.min(1, v / sc)) * half;
@@ -1533,12 +1689,88 @@ function layoutChart() {
       c.strokeStyle = 'rgba(255,212,0,.45)'; c.beginPath();
       for (const m of D.sectors.marks) { const t = m.at[curLap]; if (!isFinite(t) || t < R.t0 || t > R.t1) continue; const x = xOf(t); c.moveTo(x, 0); c.lineTo(x, h); }
       c.stroke();
+      // いちばん上に、セクターの名前(Sector 1 = 計測ラインから最初の区切りまで)。区切りの右に書き、頭が左に切れていれば左端に
+      const lap = D.lap.laps[curLap];
+      // 番号はラップ表の S1, S2… と同じ(区切り k の先が Sector k + 2)。このラップで通らなかった区切りがあっても、番号は詰めない
+      const starts = [{ t: lap.start, no: 1 }, ...D.sectors.marks.map((m, k) => ({ t: m.at[curLap], no: k + 2 })).filter((x) => isFinite(x.t) && x.t > lap.start && x.t < lap.end).sort((a, b) => a.t - b.t)];
+      c.font = '10px sans-serif'; c.fillStyle = 'rgba(255,212,0,.9)';
+      starts.forEach(({ t, no }, n) => {
+        const end = n + 1 < starts.length ? starts[n + 1].t : lap.end;
+        if (end <= R.t0 || t >= R.t1) return;
+        const text = `Sector ${no}`, x = Math.max(padL, xOf(t)) + 4;
+        if (x + c.measureText(text).width < Math.min(w - padR, xOf(end))) c.fillText(text, x, 10); // 入らないほど狭ければ書かない
+      });
+    }
+    if (syncPts.length) { // SYNC ポイント(水色の破線)
+      c.strokeStyle = 'rgba(0,205,255,.7)'; c.setLineDash([4, 4]); c.beginPath();
+      for (const p of syncPts) { if (p.t < R.t0 || p.t > R.t1) continue; const x = xOf(p.t); c.moveTo(x, 0); c.lineTo(x, h); }
+      c.stroke(); c.setLineDash([]);
     }
   }
-  chartGeom = { padL, padR, w, R };
+  chartGeom = { padL, padR, w, R, rows: rows.map((k, n) => ({ k, y0: yTop(n), y1: yBot(n) })) };
   updateScrollbar();
 }
 let chartGeom = null;
+// グラフの段の入 / 切(速度 v、合成 G g、前後 G f、左右 G l、B との差 d、スリップアングル b)。ブラウザに覚えておく
+const chartOn = { v: true, g: true, f: true, l: true, d: true, b: true };
+(function () {
+  try { const o = JSON.parse(localStorage.getItem('chartRows')); for (const k in chartOn) if (o && typeof o[k] === 'boolean') chartOn[k] = o[k]; } catch (e) { /* 既定 */ }
+  for (const k in chartOn) {
+    const box = $('row' + k);
+    box.checked = chartOn[k];
+    box.onchange = () => {
+      chartOn[k] = box.checked;
+      try { localStorage.setItem('chartRows', JSON.stringify(chartOn)); } catch (e) { /* 無視 */ }
+      layoutChart(); drawCursor(T);
+    };
+  }
+})();
+// ---- グラフの高さ(取っ手をドラッグ。ブラウザに覚えておく) ----
+(function () {
+  const grip = $('chresize');
+  const DEF = 220, MIN = 80, MAP_MIN = 120; // px。MAP_MIN: グラフを高くしても地図に残す高さ(PC 幅)
+  const narrow = () => window.matchMedia('(max-width: 800px)').matches; // スマホ幅はページ全体をスクロールするので、地図と分け合わない
+  const maxH = () => {
+    if (narrow()) return Math.max(MIN, window.innerHeight * 0.9);
+    const rest = document.querySelector('footer').offsetHeight - cv.offsetHeight; // 再生ボタンなど、グラフ以外の高さ
+    return Math.max(MIN, window.innerHeight - document.querySelector('header').offsetHeight - $('lappanel').offsetHeight - rest - MAP_MIN);
+  };
+  let want = DEF, ready = false;
+  const apply = (h) => {
+    cv.style.height = Math.round(Math.min(maxH(), Math.max(MIN, h))) + 'px';
+    if (!ready) return; // 読み込みの最初(まだ再生位置などが無い)は高さだけ。グラフは init が描く
+    layoutChart(); drawCursor(T);
+    map.invalidateSize(); // 地図の高さが変わる
+  };
+  const choose = (h) => {
+    want = Math.max(MIN, Math.round(h));
+    try { localStorage.setItem('chartHeight', String(want)); } catch (e) { /* 無視 */ }
+    apply(want);
+  };
+  try { const v = +localStorage.getItem('chartHeight'); if (v) want = Math.max(MIN, v); } catch (e) { /* 既定 */ }
+  if (want !== DEF) apply(want);
+  ready = true;
+  window.addEventListener('resize', () => { if (want !== DEF || cv.offsetHeight !== DEF) apply(want); });
+  let drag = null;
+  grip.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); grip.setPointerCapture(e.pointerId); grip.classList.add('drag');
+    drag = { y: e.clientY, h: cv.offsetHeight, moved: false, dir: narrow() ? 1 : -1 }; // PC 幅は取っ手が上にあるので、上へ = 高く
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (!drag || (!drag.moved && e.clientY === drag.y)) return;
+    drag.moved = true;
+    apply(drag.h + (e.clientY - drag.y) * drag.dir);
+  });
+  const end = () => {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null; grip.classList.remove('drag');
+    if (moved) choose(cv.offsetHeight);
+  };
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+  grip.addEventListener('dblclick', () => choose(DEF));
+})();
 const CHART_A = '#ff4646', CHART_B = '#46aaff'; // グラフの線: A = 赤、B = 青
 const SLIP_CHART_DEG = 10; // グラフのスリップアングルの範囲(左右)
 function drawCursor(T) {
@@ -1551,6 +1783,44 @@ function drawCursor(T) {
   if (T < R.t0 || T > R.t1) return;
   const x = (padL + ((T - R.t0) / Math.max(1e-6, R.t1 - R.t0)) * (w - padL - padR)) * dpr;
   ctx.fillStyle = '#fff'; ctx.fillRect(x - 1, 0, 2, cv.height);
+  drawChips(x, dpr);
+}
+// 白線(再生位置)の横に、各段のその時刻の値を出す。A = 赤、B = 青(B は線と同じく、B のコマがいる場所の値)。Δ は 1 つ
+function chipValues(k, i, j) {
+  const b = BD(), sg = (v, n, u) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(n)}${u}`;
+  const two = (a, bv, f) => [isFinite(a) ? f(a) : null, j >= 0 && isFinite(bv) ? f(bv) : null];
+  if (k === 'v') return two(D.fix[i] === 3 ? D.speed_kmh[i] : NaN, j >= 0 && b.fix[j] === 3 ? b.speed_kmh[j] : NaN, (v) => `${v.toFixed(1)} km/h`);
+  if (k === 'g') return two(D.dynG[i], j >= 0 ? b.dynG[j] : NaN, (v) => `${v.toFixed(2)} G`);
+  if (k === 'f') return two(D.fb[i], j >= 0 && b.hasAxes ? b.fb[j] : NaN, (v) => sg(v, 2, ' G'));
+  if (k === 'l') return two(D.lr[i], j >= 0 && b.hasAxes ? b.lr[j] : NaN, (v) => sg(v, 2, ' G'));
+  if (k === 'b') return two(D.hdg ? D.hdg.slip[i] : NaN, j >= 0 && b.hdg ? b.hdg.slip[j] : NaN, (v) => `${v >= 0 ? '右' : '左'} ${Math.abs(v).toFixed(1)}°`);
+  if (k === 'd') { const dl = ensureDelta(); const v = dl ? deltaIn(dl, deltaBases(dl), deltaRow(i)) : NaN; return [isFinite(v) ? sg(v, 3, ' s') : null, null, '#dfe6ff']; }
+  return [null, null];
+}
+function drawChips(x, dpr) {
+  const i = Math.max(0, Math.min(D.n - 1, upperBound(D.t, T) - 1));
+  const j = lapOverlay() ? refIndexAt(T) : -1;
+  const fs = 11 * dpr, padX = 4 * dpr, hgt = 15 * dpr, gap = 3 * dpr;
+  ctx.font = `${fs}px sans-serif`; ctx.textBaseline = 'middle';
+  for (const r of chartGeom.rows) {
+    const [a, bv, col] = chipValues(r.k, i, j);
+    const chips = [];
+    if (a) chips.push([a, col || CHART_A]);
+    if (bv) chips.push([bv, CHART_B]);
+    if (!chips.length) continue;
+    const ws = chips.map(([t]) => ctx.measureText(t).width + padX * 2);
+    const total = ws.reduce((p, c) => p + c, 0) + gap * (chips.length - 1);
+    let cx = x + 6 * dpr;
+    if (cx + total > cv.width - 2 * dpr) cx = x - 6 * dpr - total; // 右端では白線の左へ
+    const cy = Math.min(r.y0 * dpr + 1 * dpr, r.y1 * dpr - hgt); // 段の上端
+    chips.forEach(([t, color], n) => {
+      ctx.fillStyle = 'rgba(10,14,28,.85)'; ctx.strokeStyle = color; ctx.lineWidth = dpr;
+      ctx.beginPath(); ctx.roundRect(cx, cy, ws[n], hgt, 3 * dpr); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = color; ctx.fillText(t, cx + padX, cy + hgt / 2 + 0.5 * dpr);
+      cx += ws[n] + gap;
+    });
+  }
+  ctx.textBaseline = 'alphabetic';
 }
 function seekFromEvent(e) {
   if (!D || !chartGeom) return;
@@ -1682,8 +1952,7 @@ function frame(now) {
   // 戻る向きには進めない。止めるのは進んでいる向きの端に着いた時だけ(再生を先頭から始めた直後に止まらないように)
   T += Math.max(0, (now - lastFrame) / 1000) * +$('rate').value * playDir;
   lastFrame = now;
-  if (playDir > 0 && T >= V.t1) { T = V.t1; setPlaying(false); } // A がゴール(サーキットモードでは、選んだラップの終わり)
-  else if (playDir > 0 && bGoal(T)) { T = Math.max(V.t0, T - (refTimeAt(T) - bLap().end)); setPlaying(false); } // B が先にゴール: その瞬間まで戻して止める
+  if (playDir > 0 && T >= V.t1) { T = V.t1; setPlaying(false); } // A がゴール(サーキットモードでは、選んだラップの終わり)。B が先にゴールしても止めない(B のコマは消える)
   if (playDir < 0 && T <= V.t0) { T = V.t0; setPlaying(false); }
   show(T);
   if (playing) rafId = requestAnimationFrame(frame);
@@ -1691,7 +1960,7 @@ function frame(now) {
 // dir: 1 = 再生、-1 = 逆再生(省略時は今の向き)。端にいるときは反対の端から始める
 function setPlaying(p, dir = playDir) {
   playDir = dir;
-  if (p && D && playDir > 0 && (T >= V.t1 || bGoal(T))) T = V.t0; // A か B がゴールして止まっていたら、頭から
+  if (p && D && playDir > 0 && T >= V.t1) T = V.t0;
   if (p && D && playDir < 0 && T <= V.t0) T = V.t1;
   playing = p && !!D;
   $('play').textContent = playing && playDir > 0 ? '❚❚' : '▶';
@@ -1732,6 +2001,8 @@ function stepLap(dir) {
 }
 $('fprev').onclick = () => stepFrame(-1);
 $('fnext').onclick = () => stepFrame(1);
+$('syncadd').onclick = syncAdd;
+$('syncdel').onclick = syncDel;
 $('lprev').onclick = () => stepLap(-1);
 $('lnext').onclick = () => stepLap(1);
 // ラップが無いログではラップ送りを押せなくする
@@ -1771,6 +2042,7 @@ function describe() {
 }
 // A のログが変わったあと、画面全体を作り直す。t = 再生位置(省略時は最初のラップの頭)、fit = 地図を軌跡に合わせ直す
 function showLog(t, fit) {
+  clearSync();
   describe();
   setVmax(`${Math.round(D.vmax)} km/h`);
   updateGapInfo();
@@ -2078,6 +2350,7 @@ addEventListener('drop', (e) => {
 
 $('circuit').onchange = (e) => {
   circuitOn = e.target.checked;
+  clearSync();
   if (!D) return;
   curLap = circuitOn ? lapNear(T) : -1;
   updateView();

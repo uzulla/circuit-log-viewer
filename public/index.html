@@ -41,7 +41,16 @@
   .lkey { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; } .lkey b { display: inline-block; width: 22px; height: 0; }
   .legend { flex-wrap: wrap; }
   .legend i { flex: 1; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #3b6bff, #32e678, #ffd000, #ff4646); }
-  footer { background: var(--panel); border-top: 1px solid var(--line); padding: 8px 12px; }
+  footer { position: relative; background: var(--panel); border-top: 1px solid var(--line); padding: 8px 12px; }
+  /* グラフの高さを変える取っ手。PC 幅は再生欄の上端(上へドラッグ = 高く)、スマホ幅はグラフの下(下へドラッグ = 高く) */
+  #chresize { position: absolute; left: 0; right: 0; top: -5px; height: 10px; cursor: ns-resize; touch-action: none; z-index: 500; }
+  #chresize::after { content: ''; position: absolute; left: 50%; top: 3px; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: var(--line); }
+  #chresize:hover::after, #chresize.drag::after { background: var(--accent); }
+  /* グラフの段の入 / 切 */
+  #chartopts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; font-size: 12px; color: var(--dim); }
+  #chartopts .tog span { padding: 2px 10px; font-size: 12px; }
+  #chartopts button { padding: 2px 10px; font-size: 12px; }
+  #chartopts .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
   #transport { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
   #transport button { min-width: 44px; }
   #transport button:disabled { opacity: .35; cursor: default; }
@@ -118,7 +127,7 @@
   /* 設定をたたんだとき: 設定の並びを消す */
   header.min .opts { display: none; }
   /* 幅の狭い画面(スマホ)は 1 画面に収めず、ページ全体を縦にスクロールする(収めると地図がラップ表の下にもぐる)。並びは 地図 → 再生とグラフ → ラップ表 → 数値。ラップ表は全部の周を出し(中でスクロールさせない)、行は指で押せる高さにする */
-  @media (max-width: 800px) { html, body { height: auto; } body { min-height: 100%; } main { display: contents; } footer { order: 1; } #lappanel { order: 2; } aside { order: 3; } #lappanel { height: auto !important; } #lpresize { display: none; } .lapscroll { flex: none; overflow: auto hidden; } .lapshead, .lap { font-size: 15px; } .lpcols { flex-direction: column; gap: 14px; } .lpside { flex: none; } .lap { padding: 9px 4px; } #transport { flex-wrap: wrap; } #seek { flex: 1 1 100%; order: -1; } #map { flex: none; height: 55vh; min-height: 260px; } aside { width: auto; border-left: 0; border-top: 1px solid var(--line); } #speed { font-size: 56px; } }
+  @media (max-width: 800px) { html, body { height: auto; } body { min-height: 100%; } main { display: contents; } footer { order: 1; } #lappanel { order: 2; } aside { order: 3; } #lappanel { height: auto !important; } #lpresize { display: none; } .lapscroll { flex: none; overflow: auto hidden; } .lapshead, .lap { font-size: 15px; } .lpcols { flex-direction: column; gap: 14px; } .lpside { flex: none; } .lap { padding: 9px 4px; } #transport { flex-wrap: wrap; } #chresize { position: relative; top: 0; height: 22px; margin-top: 2px; } #chresize::after { top: 9px; } #seek { flex: 1 1 100%; order: -1; } #map { flex: none; height: 55vh; min-height: 260px; } aside { width: auto; border-left: 0; border-top: 1px solid var(--line); } #speed { font-size: 56px; } }
 </style>
 </head>
 <body>
@@ -127,7 +136,7 @@
   <button id="optsbtn" type="button" aria-expanded="true" aria-controls="opts" title="地図の濃さなどの設定を出す / たたむ">設定</button>
   <span class="opts" id="opts">
     <label title="地図タイルの濃さ。下げると、描いた線が見やすくなります">地図の濃さ <input type="range" id="dim" min="10" max="100" step="5" value="55" style="width:90px;vertical-align:middle"></label>
-    <label class="tog" title="A で選んだラップだけを表示します(再生・シーク・グラフは、計測ラインから計測ラインまで)。再生は A か B がゴールすると止まります。ラップの外(インラップ / アウトラップ)は、外すと見られます"><input type="checkbox" id="circuit" checked><span>サーキットモード</span></label>
+    <label class="tog" title="A で選んだラップだけを表示します(再生・シーク・グラフは、計測ラインから計測ラインまで)。再生は A がゴールすると止まります。ラップの外(インラップ / アウトラップ)は、外すと見られます"><input type="checkbox" id="circuit" checked><span>サーキットモード</span></label>
     <label class="tog" title="サーキットモードで、B との比較のゼロ点。入れると、計測ラインに加えてセクターの区切りを通るたびに、B のコマ(青)を並べ直し、グラフの Δ と「B との差」も 0 に戻します(セクターごとの差が見える)。外すと、計測ライン(ラップの頭)でだけそろえ、ラップ全体での差がそのまま出ます"><input type="checkbox" id="bysector" checked><span>B との比較をセクターごとに 0 に戻す</span></label>
     <label class="tog" title="加速度とジャイロが静かで、GPS の速度もほぼ 0 の区間を「停止」と判定し、その間の GPS の位置のふらつき(ドリフト)を一点に固定、速度を 0 にします。外すと GPS の生の値のままです"><input type="checkbox" id="still" checked><span>GPS ドリフトを加速度・ジャイロで抑制</span></label>
     <label>途切れの補完 <select id="gapmode" title="GPS が 1 秒より長く途切れた区間の距離と道筋の出し方"><option value="inertial" selected>慣性(加速度+ジャイロ)</option><option value="line">直線</option></select></label>
@@ -167,7 +176,7 @@
 </main>
 <section id="lappanel">
   <div id="lpresize" title="ドラッグでラップ表の高さを変える(ダブルクリックで元に戻す)"></div>
-  <div class="hint" title="赤の線は A のラップ、青の線は B のラップ(薄い青のコマは B の位置。直前に通った計測ライン / セクターの区切りからの経過時間をそろえています)。どちらも減速の区間は点線(強い減速ほど細かく途切れる 3 段階)、それ以外は実線。下のグラフには A(赤)と B(青)を同じ地点どうしで重ね、B との差(Δ)も出ます">行をタップ(Enter) = そのラップを選ぶ(A = 赤: その頭から見る / B = 青: もう一度で外す)。B に CSV を開かなければ A と同じ CSV。地図で軌跡の上を長押し(右クリック) = 計測ライン・セクターの区切りを置く</div>
+  <div class="hint" title="赤の線は A のラップ、青の線は B のラップ(薄い青のコマは B の位置。直前に通った計測ライン / セクターの区切りからの経過時間をそろえています)。どちらも減速の区間は点線(強い減速ほど細かく途切れる 3 段階)、それ以外は実線。下のグラフには A(赤)と B(青)を重ね(B は、B のコマと同じ時刻。セクターの区切りや SYNC ポイントで並べ直すと、グラフの B もそこでずれます)、B との差(Δ)も出ます">行をタップ(Enter) = そのラップを選ぶ(A = 赤: その頭から見る / B = 青: もう一度で外す)。B に CSV を開かなければ A と同じ CSV。地図で軌跡の上を長押し(右クリック) = 計測ライン・セクターの区切りを置く</div>
   <div class="lpcols">
     <div class="lpside" id="sideA">
       <div class="lphead">
@@ -208,8 +217,20 @@
     <span id="pos">0:00 / 0:00</span>
     <button id="zout" title="グラフを縮小(ホイールでも可)">−</button><button id="zin" title="グラフを拡大(ホイール / ピンチでも可。Shift+ホイールで左右移動)">＋</button><button id="zall" title="グラフを全体表示">全体</button>
   </div>
+  <div id="chartopts"><span>グラフ</span>
+    <label class="tog" title="速度の段を出す / 消す"><input type="checkbox" id="rowv" checked><span>速度</span></label>
+    <label class="tog" title="G(前後と左右を合わせた大きさ)の段を出す / 消す"><input type="checkbox" id="rowg" checked><span>G</span></label>
+    <label class="tog" title="前後 G の段を出す / 消す(上 = 加速、下 = 減速)。G を前後 / 左右に分けられたログだけ出ます"><input type="checkbox" id="rowf" checked><span>前後 G</span></label>
+    <label class="tog" title="左右 G の段を出す / 消す(上 = 右コーナー、下 = 左コーナー)。G を前後 / 左右に分けられたログだけ出ます"><input type="checkbox" id="rowl" checked><span>左右 G</span></label>
+    <label class="tog" title="B との差(Δ)の段を出す / 消す。B のラップを選んでいるときだけ出ます"><input type="checkbox" id="rowd" checked><span>Δ</span></label>
+    <label class="tog" title="スリップアングル(β)の段を出す / 消す。車体の向きを推定できたログだけ出ます"><input type="checkbox" id="rowb" checked><span>β</span></label>
+    <span class="sep"></span>
+    <button id="syncadd" type="button" disabled title="SYNC ポイントを、いまの再生位置に置く。そこで B のコマ(青)を A のコマと同じ場所にそろえ直し、グラフの Δ と「B との差」も 0 に戻す(セクターの区切りを足すのと同じ)。いくつでも置ける(グラフの水色の破線)。A / B のラップを選び直すと全部消える">SYNC +</button>
+    <button id="syncdel" type="button" disabled title="SYNC ポイントを 1 つ消す。再生位置にいちばん近いもの(前後どちらでも)">SYNC −</button>
+  </div>
   <canvas id="chart" title="クリック / ドラッグ = シーク、右ドラッグ = 左右に移動、ホイール = 拡大 / 縮小。タッチ: 指 1 本 = シーク、2 本でつまむ = 拡大 / 縮小、2 本で左右 = 移動"></canvas>
   <div id="cscroll"><i id="cthumb"></i></div>
+  <div id="chresize" title="ドラッグでグラフの高さを変える(ダブルクリックで元に戻す)"></div>
 </footer>
 <div id="loading" role="alertdialog" aria-modal="true" aria-live="assertive" aria-labelledby="loadingmsg"><div><i></i><span id="loadingmsg">読み込み中…</span></div></div>
 <div id="ask" role="alertdialog" aria-modal="true" aria-labelledby="askmsg" hidden><div><p id="askmsg"></p><div class="btns"><button id="askno" type="button">やめる</button><button id="askok" type="button">ロードする</button></div></div></div>
